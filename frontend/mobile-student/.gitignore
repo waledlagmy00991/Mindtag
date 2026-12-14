@@ -38,4 +38,10 @@ yarn-error.*
 
 # generated native folders
 /ios
-/android
+
+# Android build outputs (native source + assets are committed)
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/app/.cxx/

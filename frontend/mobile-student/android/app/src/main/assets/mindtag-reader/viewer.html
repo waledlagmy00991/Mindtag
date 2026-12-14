@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5" />
+<title>Mindtag Reader</title>
+<style>
+  html, body { margin:0; padding:0; background:#09090B; }
+  #pages { display:flex; flex-direction:column; align-items:center; gap:14px; padding:14px 8px 40px; }
+  .page { position:relative; background:#fff; box-shadow:0 4px 24px rgba(0,0,0,.55); border-radius:4px; overflow:hidden; }
+  .page canvas { display:block; }
+  .textLayer { position:absolute; inset:0; overflow:hidden; line-height:1; text-size-adjust:none; forced-color-adjust:none; transform-origin:0 0; }
+  .textLayer span, .textLayer br { color:transparent; position:absolute; white-space:pre; cursor:text; transform-origin:0% 0%; }
+  .textLayer ::selection { background:rgba(16,185,129,.45); }
+  .page-num { position:absolute; bottom:6px; inset-inline-end:10px; font:12px system-ui; color:#71717A;
+    background:rgba(255,255,255,.85); padding:1px 7px; border-radius:8px; pointer-events:none; }
+  #status { color:#A1A1AA; font:15px system-ui; text-align:center; padding:40px 20px; }
+</style>
+</head>
+<body>
+<div id="status">جارٍ فتح الملف…</div>
+<div id="pages"></div>
+<script type="module">
+import * as pdfjsLib from './pdf.min.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.mjs';
+
+const post = (obj) => {
+  if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(obj));
+};
+const params = new URLSearchParams(location.search);
+const fileUrl = params.get('file');
+let pdf = null;
+let zoom = 1;
+const rendered = new Map(); // page -> {wrap, scale}
+const pageEls = new Map();
+
+function textFromContent(content) {
+  // Group items into lines by baseline y, order lines top-to-bottom.
+  const lines = new Map();
+  for (const item of content.items) {
+    if (!('str' in item)) continue;
+    let y = Math.round(item.transform[5]);
+    for (const key of lines.keys()) {
+      if (Math.abs(key - y) <= 4) { y = key; break; }
+    }
+    if (!lines.has(y)) lines.set(y, []);
+    lines.get(y).push(item);
+  }
+  const sortedY = [...lines.keys()].sort((a, b) => b - a);
+  const out = [];
+  for (const y of sortedY) {
+    const lineItems = lines.get(y).filter((item) => item.str.trim());
+    if (!lineItems.length) continue;
+    // Reading order follows the line's dominant direction: an Arabic
+    // line reads right-to-left, so its items (including embedded
+    // English terms like CS101 / Python) sort by x descending.
+    // Sorting every line left-to-right scrambled mixed Arabic/English
+    // sentences into reverse segment order.
+    let rtlChars = 0;
+    let ltrChars = 0;
+    for (const item of lineItems) {
+      rtlChars += (item.str.match(/[؀-ۿ]/g) || []).length;
+      ltrChars += (item.str.match(/[A-Za-z]/g) || []).length;
+    }
+    const rtl = rtlChars >= ltrChars && rtlChars > 0;
+    const items = lineItems.sort((a, b) =>
+      rtl ? b.transform[4] - a.transform[4] : a.transform[4] - b.transform[4]
+    );
+    let line = '';
+    for (const item of items) {
+      const str = item.str;
+      if (
+        line &&
+        !line.endsWith(' ') &&
+        !str.startsWith(' ') &&
+        !/^[،.؟!:؛%)\]]/.test(str)
+      ) {
+        line += ' ';
+      }
+      line += str;
+    }
+    if (line.trim()) out.push(line.trim());
+  }
+  return out.join('\n');
+}
+
+async function extractPages(from, to) {
+  if (!pdf) return;
+  const start = Math.max(1, from);
+  const end = Math.min(pdf.numPages, to);
+  for (let p = start; p <= end; p++) {
+    try {
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      post({ type: 'extracted', page: p, text: textFromContent(content) });
+    } catch (e) {
+      post({ type: 'extracted', page: p, text: '', error: String(e) });
+    }
+  }
+  post({ type: 'extractDone', from: start, to: end });
+}
+
+async function renderPage(pageNum) {
+  const wrap = pageEls.get(pageNum);
+  if (!wrap || !pdf) return;
+  const page = await pdf.getPage(pageNum);
+  const baseViewport = page.getViewport({ scale: 1 });
+  const fitScale = (Math.min(window.innerWidth, 900) - 16) / baseViewport.width;
+  const scale = fitScale * zoom;
+  const prev = rendered.get(pageNum);
+  if (prev && Math.abs(prev.scale - scale) < 0.01) return;
+  rendered.set(pageNum, { scale });
+
+  const viewport = page.getViewport({ scale });
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  wrap.style.width = viewport.width + 'px';
+  wrap.style.height = viewport.height + 'px';
+  wrap.innerHTML = '';
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(viewport.width * dpr);
+  canvas.height = Math.floor(viewport.height * dpr);
+  canvas.style.width = viewport.width + 'px';
+  canvas.style.height = viewport.height + 'px';
+  wrap.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  await page.render({ canvasContext: ctx, viewport }).promise;
+
+  try {
+    const textLayerDiv = document.createElement('div');
+    textLayerDiv.className = 'textLayer';
+    textLayerDiv.style.setProperty('--scale-factor', String(scale));
+    wrap.appendChild(textLayerDiv);
+    const textLayer = new pdfjsLib.TextLayer({
+      textContentSource: page.streamTextContent(),
+      container: textLayerDiv,
+      viewport,
+    });
+    await textLayer.render();
+  } catch (e) { /* text layer is best-effort; extraction still works */ }
+
+  const badge = document.createElement('div');
+  badge.className = 'page-num';
+  badge.textContent = String(pageNum);
+  wrap.appendChild(badge);
+}
+
+let currentPage = 1;
+const io = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    const p = Number(entry.target.dataset.page);
+    if (entry.isIntersecting) {
+      renderPage(p);
+      if (entry.intersectionRatio > 0.35 && p !== currentPage) {
+        currentPage = p;
+        post({ type: 'pageVisible', page: p });
+      }
+    }
+  }
+}, { threshold: [0.05, 0.35, 0.6] });
+
+async function open() {
+  try {
+    const task = pdfjsLib.getDocument({
+      url: fileUrl,
+      cMapUrl: './cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: './standard_fonts/',
+    });
+    pdf = await task.promise;
+    document.getElementById('status').remove();
+    const container = document.getElementById('pages');
+    // Placeholder sizes from page 1 so scrolling is stable before render.
+    const first = await pdf.getPage(1);
+    const vp = first.getViewport({ scale: 1 });
+    const fit = (Math.min(window.innerWidth, 900) - 16) / vp.width;
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const wrap = document.createElement('div');
+      wrap.className = 'page';
+      wrap.dataset.page = String(p);
+      wrap.style.width = vp.width * fit + 'px';
+      wrap.style.height = vp.height * fit + 'px';
+      container.appendChild(wrap);
+      pageEls.set(p, wrap);
+      io.observe(wrap);
+    }
+    post({ type: 'ready', numPages: pdf.numPages });
+    const startPage = Number(params.get('page') || 1);
+    if (startPage > 1) gotoPage(startPage);
+    extractPages(1, Math.min(3, pdf.numPages));
+  } catch (e) {
+    document.getElementById('status').textContent = 'تعذر فتح الملف';
+    post({ type: 'error', message: String(e && e.message || e) });
+  }
+}
+
+function gotoPage(p) {
+  const el = pageEls.get(p);
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+window.MindtagReader = {
+  extractPages,
+  gotoPage,
+  setZoom(z) {
+    zoom = Math.max(0.6, Math.min(3, z));
+    rendered.clear();
+    for (const [p, el] of pageEls) {
+      const r = el.getBoundingClientRect();
+      if (r.bottom > -200 && r.top < window.innerHeight + 200) renderPage(p);
+    }
+    post({ type: 'zoom', zoom });
+  },
+  clearSelection() { window.getSelection()?.removeAllRanges(); },
+};
+
+let selectionTimer = null;
+document.addEventListener('selectionchange', () => {
+  clearTimeout(selectionTimer);
+  selectionTimer = setTimeout(() => {
+    const sel = window.getSelection();
+    const text = sel ? sel.toString().trim() : '';
+    if (!text || text.length < 2) return;
+    let node = sel.anchorNode;
+    let page = currentPage;
+    while (node) {
+      if (node.dataset && node.dataset.page) { page = Number(node.dataset.page); break; }
+      node = node.parentElement;
+    }
+    post({ type: 'selection', text, page });
+  }, 450);
+});
+
+open();
+</script>
+</body>
+</html>
