@@ -19,11 +19,17 @@ public sealed class CourseRepository : ICourseRepository
         var query = _db.Courses
             .Include(c => c.Doctor)
                 .ThenInclude(u => u.DoctorProfile)
+            .Include(c => c.Schedules)
+            .Include(c => c.StaffMembers)
+                .ThenInclude(sm => sm.User)
+                    .ThenInclude(u => u.DoctorProfile)
             .Where(c => c.IsActive); // Only active courses
 
         if (!string.IsNullOrWhiteSpace(department))
         {
-            query = query.Where(c => c.Doctor.DoctorProfile.Department == department);
+            query = query.Where(c => c.Doctor != null
+                && c.Doctor.DoctorProfile != null
+                && c.Doctor.DoctorProfile.Department == department);
         }
 
         if (!string.IsNullOrWhiteSpace(search))
@@ -50,6 +56,9 @@ public sealed class CourseRepository : ICourseRepository
             .Include(c => c.Doctor)
                 .ThenInclude(u => u.DoctorProfile)
             .Include(c => c.Schedules)
+            .Include(c => c.StaffMembers)
+                .ThenInclude(sm => sm.User)
+                    .ThenInclude(u => u.DoctorProfile)
             .FirstOrDefaultAsync(c => c.Id == id && c.IsActive);
     }
 

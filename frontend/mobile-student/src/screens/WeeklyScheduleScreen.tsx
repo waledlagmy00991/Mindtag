@@ -1,13 +1,15 @@
-import React from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { ArrowRight, PlusCircle, MoreVertical, Clock, MapPin, ChevronLeft, Home, Calendar, Bell, User, FlaskConical, TerminalSquare } from 'lucide-react-native';
-import { COLORS, FONTS } from '../theme/theme';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  View, Text, StyleSheet, TouchableOpacity, ScrollView,
+  ActivityIndicator, RefreshControl
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Plus, Clock, MapPin, Bell, FlaskConical, BookOpen, Calendar as CalendarIcon } from 'lucide-react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../App';
-import { useState, useEffect, useMemo } from 'react';
 import { scheduleApi } from '../api/scheduleApi';
-import { ActivityIndicator, RefreshControl } from 'react-native';
+import { usePreferences } from '../context/PreferencesContext';
+import { EmptyState } from '../components/EmptyState';
 
 type WeeklyScheduleScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'WeeklySchedule'>;
 
@@ -15,16 +17,61 @@ interface Props {
   navigation: WeeklyScheduleScreenNavigationProp;
 }
 
+const WEEK_ORDER = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'] as const;
+
+const DAY_LABELS: Record<string, { en: string; ar: string }> = {
+  Saturday: { en: 'SAT', ar: 'سبت' },
+  Sunday: { en: 'SUN', ar: 'أحد' },
+  Monday: { en: 'MON', ar: 'إثنين' },
+  Tuesday: { en: 'TUE', ar: 'ثلاثاء' },
+  Wednesday: { en: 'WED', ar: 'أربعاء' },
+  Thursday: { en: 'THU', ar: 'خميس' },
+  Friday: { en: 'FRI', ar: 'جمعة' },
+};
+
+const FULL_DAY_AR: Record<string, string> = {
+  Saturday: 'السبت',
+  Sunday: 'الأحد',
+  Monday: 'الإثنين',
+  Tuesday: 'الثلاثاء',
+  Wednesday: 'الأربعاء',
+  Thursday: 'الخميس',
+  Friday: 'الجمعة',
+};
+
 export default function WeeklyScheduleScreen({ navigation }: Props) {
-  const [schedule, setSchedule] = useState<any>({});
+  const insets = useSafeAreaInsets();
+  const { colors, fonts, isRtl, t } = usePreferences();
+
+  const [schedule, setSchedule] = useState<Record<string, any[]>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedDay, setSelectedDay] = useState<string>(new Date().toLocaleDateString('en-US', { weekday: 'long' }));
+
+  const todayName = new Date().toLocaleDateString('en-US', { weekday: 'long' });
+  const [selectedDay, setSelectedDay] = useState<string>(todayName);
+
+  const weekDates = useMemo(() => {
+    const now = new Date();
+    const jsDay = now.getDay(); // 0=Sun..6=Sat
+    const satOffset = (jsDay + 1) % 7;
+    const sat = new Date(now);
+    sat.setDate(now.getDate() - satOffset);
+
+    return WEEK_ORDER.map((key, idx) => {
+      const d = new Date(sat);
+      d.setDate(sat.getDate() + idx);
+      return {
+        key,
+        dayNum: d.getDate(),
+        shortLabel: isRtl ? DAY_LABELS[key].ar : DAY_LABELS[key].en,
+      };
+    });
+  }, [isRtl]);
 
   const fetchSchedule = async () => {
     try {
       const response = await scheduleApi.getWeekly();
-      setSchedule(response.data);
+      setSchedule(response.data || {});
     } catch (err) {
       console.error('Fetch Schedule Error:', err);
     } finally {
@@ -35,456 +82,268 @@ export default function WeeklyScheduleScreen({ navigation }: Props) {
 
   useEffect(() => {
     fetchSchedule();
-  }, []);
+    const unsubscribe = navigation.addListener('focus', () => {
+      fetchSchedule();
+    });
+    return unsubscribe;
+  }, [navigation]);
 
-  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-  
   const currentDayLectures = schedule[selectedDay] || [];
+  const selectedDayDisplay = isRtl ? FULL_DAY_AR[selectedDay] || selectedDay : selectedDay;
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    fetchSchedule();
-  };
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity activeOpacity={0.8}>
-          <LinearGradient
-            colors={['#C4C1FB', '#5DE6FF']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.saveHeaderBtn}
-          >
-            <Text style={styles.saveHeaderBtnText}>Save</Text>
-          </LinearGradient>
-        </TouchableOpacity>
-        
-        <Text style={styles.headerTitle}>Weekly Schedule</Text>
-        
-        <TouchableOpacity style={styles.headerRightBtn} onPress={() => navigation.goBack()}>
-          <ArrowRight color="#F1F5F9" size={24} />
-        </TouchableOpacity>
-      </View>
-
-      <ScrollView 
-        contentContainerStyle={styles.scrollContent} 
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />
-        }
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Clean Editorial Header */}
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: Math.max(insets.top, 14),
+            borderBottomColor: colors.border,
+            flexDirection: isRtl ? 'row-reverse' : 'row',
+          },
+        ]}
       >
-        {/* Date Slider */}
-        <View style={styles.datesRow}>
-          {days.map(day => (
-            <TouchableOpacity 
-              key={day} 
-              style={selectedDay === day ? styles.dateCardActive : styles.dateCardInactive}
-              onPress={() => setSelectedDay(day)}
-            >
-              <Text style={selectedDay === day ? styles.dateColNameActive : styles.dateColName}>
-                {day.substring(0, 3).toUpperCase()}
-              </Text>
-              <Text style={selectedDay === day ? styles.dateColNumActive : styles.dateColNum}>
-                {/* Simplified date for UI example */}
-                {day.length} 
-              </Text>
-            </TouchableOpacity>
-          ))}
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.textMuted, fontFamily: fonts.medium, fontSize: 11.5, textAlign: isRtl ? 'right' : 'left' }}>
+            {selectedDayDisplay}
+          </Text>
+          <Text style={[styles.headerTitle, { color: colors.textDefault, fontFamily: fonts.extraBold, textAlign: isRtl ? 'right' : 'left' }]}>
+            {t.tabs.schedule}
+          </Text>
         </View>
 
-        {/* Title & Add Button Row */}
-        <View style={styles.sectionTitleRow}>
-          <TouchableOpacity 
-            style={styles.addLectureBtn}
-            onPress={() => navigation.navigate('ScheduleLecture')}
-          >
-            <Text style={styles.addLectureText}>+ Add{'\n'}Lecture</Text>
-            <PlusCircle color="#5DE6FF" size={16} />
+        <View style={{ flexDirection: isRtl ? 'row-reverse' : 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity onPress={() => navigation.navigate('ScheduleLecture')} style={[styles.addBtn, { backgroundColor: colors.primary }]}>
+            <Plus size={15} color={colors.buttonText} />
+            <Text style={{ color: colors.buttonText, fontFamily: fonts.bold, fontSize: 12 }}>{isRtl ? 'اختيار موعد' : 'Choose Time'}</Text>
           </TouchableOpacity>
-          <View style={styles.sectionTitleTextWrap}>
-            <Text style={styles.sectionTitle}>{selectedDay} Lectures</Text>
-            <Text style={styles.sectionSubtitle}>Manage your academic{'\n'}sessions for today</Text>
-          </View>
+          <TouchableOpacity
+            style={[styles.iconButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
+            onPress={() => navigation.navigate('Notifications')}
+          >
+            <Bell size={17} color={colors.textDefault} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              fetchSchedule();
+            }}
+            tintColor={colors.primary}
+          />
+        }
+      >
+        {/* Real 7-Day Calendar Strip */}
+        <View style={[styles.datesRow, isRtl && { flexDirection: 'row-reverse' }]}>
+          {weekDates.map(item => {
+            const active = selectedDay === item.key;
+            const count = (schedule[item.key] || []).length;
+            return (
+              <TouchableOpacity
+                key={item.key}
+                activeOpacity={0.85}
+                onPress={() => setSelectedDay(item.key)}
+                style={[
+                  styles.dateCard,
+                  {
+                    backgroundColor: active ? colors.primary : colors.surface,
+                    borderColor: active ? colors.primary : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: active ? colors.buttonText : colors.textMuted,
+                    fontFamily: fonts.bold,
+                    fontSize: 10,
+                  }}
+                >
+                  {item.shortLabel}
+                </Text>
+                <Text
+                  style={{
+                    color: active ? colors.buttonText : colors.textDefault,
+                    fontFamily: fonts.extraBold,
+                    fontSize: 15,
+                  }}
+                >
+                  {item.dayNum}
+                </Text>
+                <View
+                  style={[
+                    styles.dayDot,
+                    {
+                      backgroundColor: count > 0 ? (active ? colors.buttonText : colors.textMuted) : 'transparent',
+                    },
+                  ]}
+                />
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* Day Summary Header */}
+        <View style={[styles.dayHeaderRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+          <Text style={{ color: colors.textDefault, fontFamily: fonts.bold, fontSize: 15 }}>
+            {isRtl ? `محاضرات ${selectedDayDisplay}` : `${selectedDay} Sessions`}
+          </Text>
+          <Text style={{ color: colors.textMuted, fontFamily: fonts.medium, fontSize: 12 }}>
+            {currentDayLectures.length} {isRtl ? 'حصة' : currentDayLectures.length === 1 ? 'session' : 'sessions'}
+          </Text>
         </View>
 
         {/* Lectures List */}
         {loading ? (
-          <ActivityIndicator color={COLORS.primary} size="large" style={{ marginTop: 50 }} />
-        ) : currentDayLectures.length === 0 ? (
-          <View style={{ alignItems: 'center', marginTop: 50 }}>
-            <Text style={{ color: COLORS.textMuted, fontFamily: FONTS.medium }}>No lectures scheduled for {selectedDay}.</Text>
+          <View style={{ paddingVertical: 50, alignItems: 'center' }}>
+            <ActivityIndicator color={colors.primary} size="large" />
           </View>
+        ) : currentDayLectures.length === 0 ? (
+          <EmptyState
+            icon={<CalendarIcon size={28} color={colors.textMuted} strokeWidth={1.6} />}
+            title={isRtl ? 'مفيش مواعيد في اليوم ده' : `No classes on ${selectedDay}`}
+            subtitle={isRtl ? 'المواعيد الرسمية التي تختارها من المواعيد المتاحة ستظهر هنا.' : 'Official times you select from available course slots will appear here.'}
+            ctaText={isRtl ? 'اختيار موعد رسمي' : 'Choose Official Time'}
+            onCtaPress={() => navigation.navigate('ScheduleLecture')}
+          />
         ) : (
-          currentDayLectures.map((lecture: any, idx: number) => (
-            <TouchableOpacity key={idx} style={styles.lectureCard} onPress={() => navigation.navigate('LectureDetails', { lecture })}>
-              <View style={styles.lectureCardHeader}>
-                <TouchableOpacity hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}>
-                  <MoreVertical color="#C8C5D0" size={20} />
-                </TouchableOpacity>
-                <View style={[styles.lectureIconBox, { backgroundColor: 'rgba(93, 230, 255, 0.1)' }]}>
-                  {lecture.isLab ? (
-                    <FlaskConical color="#C4C1FB" size={24} />
+          <View style={{ gap: 10 }}>
+            {currentDayLectures.map((lecture: any, idx: number) => (
+              <TouchableOpacity
+                key={idx}
+                activeOpacity={0.85}
+                style={[styles.lectureCard, { backgroundColor: colors.surface, borderColor: colors.border, borderLeftColor: lecture.isLab ? colors.secondary : colors.primary, borderLeftWidth: 4, flexDirection: isRtl ? 'row-reverse' : 'row' }]}
+                onPress={() => navigation.navigate('LectureDetails', { lecture })}
+              >
+                <View style={[styles.lectureIconBox, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+                    {lecture.sessionKind === 'Section' || lecture.sessionKind === 'Lab' ? (
+                    <FlaskConical color={colors.textDefault} size={18} />
                   ) : (
-                    <TerminalSquare color="#5DE6FF" size={24} />
+                    <BookOpen color={colors.textDefault} size={18} />
                   )}
                 </View>
-              </View>
-              
-              <View style={styles.lectureInfo}>
-                <Text style={styles.lectureTitle}>{lecture.subjectName || lecture.courseName}</Text>
-                <Text style={styles.lectureProf}>{lecture.instructorName || 'TBA'}</Text>
-                
-                <View style={styles.lectureTags}>
-                  <View style={styles.lectureTag}>
-                    <Text style={styles.lectureTagText}>{lecture.startTime} - {lecture.endTime}</Text>
-                    <Clock size={12} color="#C8C5D0" />
-                  </View>
-                  <View style={styles.lectureTag}>
-                    <Text style={styles.lectureTagText}>{lecture.location || 'N/A'}</Text>
-                    <MapPin size={12} color="#C8C5D0" />
+
+                <View style={{ flex: 1, gap: 4 }}>
+                  <Text style={{ color: colors.textDefault, fontFamily: fonts.bold, fontSize: 15, textAlign: isRtl ? 'right' : 'left' }}>
+                    {lecture.subjectName || lecture.courseName}
+                  </Text>
+                  <Text style={{ color: lecture.sessionKind === 'Section' || lecture.sessionKind === 'Lab' ? colors.secondary : colors.primary, fontFamily: fonts.bold, fontSize: 11, textAlign: isRtl ? 'right' : 'left' }}>{lecture.sessionKind === 'Section' || lecture.sessionKind === 'Lab' ? (isRtl ? 'سكشن' : 'SECTION') : (isRtl ? 'محاضرة' : 'LECTURE')}</Text>
+                  <Text style={{ color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12.5, textAlign: isRtl ? 'right' : 'left' }}>
+                    {lecture.instructorName || (isRtl ? 'هيئة التدريس' : 'Instructor TBA')}
+                  </Text>
+
+                  <View style={[styles.lectureMetaRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                    <View style={[styles.metaChip, { backgroundColor: colors.surfaceElevated }]}>
+                      <Clock size={11} color={colors.textMuted} />
+                      <Text style={{ color: colors.textDefault, fontFamily: fonts.semiBold, fontSize: 11.5 }}>
+                        {lecture.startTime} - {lecture.endTime}
+                      </Text>
+                    </View>
+                    <View style={[styles.metaChip, { backgroundColor: colors.surfaceElevated }]}>
+                      <MapPin size={11} color={colors.textMuted} />
+                      <Text style={{ color: colors.textMuted, fontFamily: fonts.medium, fontSize: 11.5 }}>
+                        {lecture.location || (isRtl ? 'قاعة' : 'TBA')}
+                      </Text>
+                    </View>
                   </View>
                 </View>
-              </View>
-            </TouchableOpacity>
-          ))
+              </TouchableOpacity>
+            ))}
+          </View>
         )}
-
-        {/* Other Days Summary */}
-        {days.filter(d => d !== selectedDay).map(day => (
-          <TouchableOpacity 
-            key={day} 
-            style={styles.collapsedDayCard}
-            onPress={() => setSelectedDay(day)}
-          >
-            <ChevronLeft color="#C8C5D0" size={20} />
-            <View style={styles.collapsedDayInfo}>
-              <Text style={styles.collapsedDayTitle}>{day}</Text>
-              <Text style={styles.collapsedDayDesc}>{schedule[day]?.length || 0} Lectures Scheduled</Text>
-            </View>
-            <View style={styles.collapsedDayBadge}>
-              <Text style={styles.collapsedDayBadgeText}>{day.substring(0, 3).toUpperCase()}</Text>
-            </View>
-          </TouchableOpacity>
-        ))}
-
       </ScrollView>
-
-      {/* Bottom Tab Bar Dummy */}
-      <View style={styles.tabBar}>
-        <TouchableOpacity style={styles.tabItem} onPress={() => navigation.navigate('Home')}>
-          <Home color="#94A3B8" size={20} />
-          <Text style={styles.tabText}>HOME</Text>
-        </TouchableOpacity>
-        
-        <TouchableOpacity style={styles.tabItemActive}>
-          <View style={styles.tabIconActive}>
-            <Calendar color="#C8C5D0" size={20} />
-          </View>
-          <Text style={styles.tabTextActive}>SCHEDULE</Text>
-        </TouchableOpacity>
-        
-        <TouchableOpacity style={styles.tabItem} onPress={() => navigation.navigate('Notifications')}>
-          <View style={styles.alertIconWrap}>
-            <Bell color="#94A3B8" size={20} />
-            <View style={styles.alertBadge} />
-          </View>
-          <Text style={styles.tabText}>ALERTS</Text>
-        </TouchableOpacity>
-        
-        <TouchableOpacity style={styles.tabItemActiveGradient} onPress={() => navigation.navigate('Profile')}>
-          <LinearGradient
-            colors={['#C4C1FB', '#5DE6FF']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.profileActiveBg}
-          >
-            <User color="#0F172A" size={20} fill="#0F172A" />
-            <Text style={styles.profileTextActive}>PROFILE</Text>
-          </LinearGradient>
-        </TouchableOpacity>
-      </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
+  container: { flex: 1 },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-    backgroundColor: COLORS.background,
+    justifyContent: 'space-between',
+    gap: 12,
   },
-  saveHeaderBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
+  headerTitle: { fontSize: 20, letterSpacing: -0.3 },
+  addBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    height: 36,
+    borderRadius: 10,
+  },
+  iconButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  saveHeaderBtnText: {
-    color: '#2D2A5B',
-    fontSize: 14,
-    fontFamily: FONTS.bold,
-  },
-  headerTitle: {
-    color: '#DAE2FD',
-    fontSize: 18,
-    fontFamily: FONTS.bold,
-  },
-  headerRightBtn: {
-    padding: 8,
-  },
   scrollContent: {
-    paddingHorizontal: 24,
-    paddingTop: 16,
-    paddingBottom: 120,
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 96,
+    gap: 16,
   },
   datesRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 32,
+    gap: 6,
   },
-  dateCardInactive: {
-    width: 64,
-    height: 80,
-    backgroundColor: '#1E2336',
-    borderRadius: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 4,
-  },
-  dateCardActive: {
-    width: 64,
-    height: 80,
-    backgroundColor: '#222A3D',
-    borderRadius: 24,
+  dateCard: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#5DE6FF',
-    justifyContent: 'center',
     alignItems: 'center',
     gap: 4,
   },
-  dateColName: {
-    color: '#928F9A',
-    fontSize: 11,
-    fontFamily: FONTS.bold,
+  dayDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
   },
-  dateColNum: {
-    color: '#C8C5D0',
-    fontSize: 20,
-    fontFamily: FONTS.bold,
-  },
-  dateColNameActive: {
-    color: '#5DE6FF',
-    fontSize: 11,
-    fontFamily: FONTS.bold,
-  },
-  dateColNumActive: {
-    color: '#5DE6FF',
-    fontSize: 20,
-    fontFamily: FONTS.bold,
-  },
-  sectionTitleRow: {
-    flexDirection: 'row',
+  dayHeaderRow: {
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 24,
-  },
-  addLectureBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(93, 230, 255, 0.1)',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 20,
-    gap: 8,
-  },
-  addLectureText: {
-    color: '#5DE6FF',
-    fontSize: 12,
-    fontFamily: FONTS.bold,
-    lineHeight: 16,
-  },
-  sectionTitleTextWrap: {
-    alignItems: 'flex-end',
-  },
-  sectionTitle: {
-    color: '#DAE2FD',
-    fontSize: 22,
-    fontFamily: FONTS.black,
-  },
-  sectionSubtitle: {
-    color: '#928F9A',
-    fontSize: 12,
-    fontFamily: FONTS.medium,
-    textAlign: 'right',
-    marginTop: 4,
   },
   lectureCard: {
-    backgroundColor: '#171F33',
-    borderRadius: 24,
-    padding: 24,
-    marginBottom: 16,
-  },
-  lectureCardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    gap: 12,
     alignItems: 'flex-start',
-    marginBottom: 16,
   },
   lectureIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  lectureInfo: {
-    alignItems: 'flex-end',
-  },
-  lectureTitle: {
-    color: '#DAE2FD',
-    fontSize: 18,
-    fontFamily: FONTS.bold,
-    textAlign: 'right',
-  },
-  lectureProf: {
-    color: '#928F9A',
-    fontSize: 12,
-    fontFamily: FONTS.medium,
+  lectureMetaRow: {
+    flexWrap: 'wrap',
+    gap: 8,
     marginTop: 4,
-    marginBottom: 16,
-    textAlign: 'right',
   },
-  lectureTags: {
-    gap: 8,
-    alignItems: 'flex-end',
-  },
-  lectureTag: {
+  metaChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#222A3D',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 12,
-    gap: 8,
-  },
-  lectureTagText: {
-    color: '#C8C5D0',
-    fontSize: 10,
-    fontFamily: FONTS.medium,
-  },
-  collapsedDayCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#1E2336',
-    borderRadius: 24,
-    padding: 20,
-    marginTop: 16,
-  },
-  collapsedDayInfo: {
-    flex: 1,
-    alignItems: 'flex-end',
-    marginRight: 16,
-  },
-  collapsedDayTitle: {
-    color: '#DAE2FD',
-    fontSize: 16,
-    fontFamily: FONTS.bold,
-  },
-  collapsedDayDesc: {
-    color: '#928F9A',
-    fontSize: 11,
-    fontFamily: FONTS.regular,
-    marginTop: 2,
-  },
-  collapsedDayBadge: {
-    backgroundColor: '#2D3449',
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  collapsedDayBadgeText: {
-    color: '#C8C5D0',
-    fontSize: 12,
-    fontFamily: FONTS.bold,
-  },
-  tabBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 80,
-    backgroundColor: 'rgba(11, 19, 38, 0.95)',
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 20,
-  },
-  tabItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  tabItemActive: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  tabIconActive: {
-    marginBottom: 2,
-  },
-  tabTextActive: {
-    color: '#C8C5D0',
-    fontFamily: FONTS.bold,
-    fontSize: 9,
-  },
-  tabText: {
-    color: '#94A3B8',
-    fontFamily: FONTS.bold,
-    fontSize: 9,
-  },
-  alertIconWrap: {
-    position: 'relative',
-  },
-  alertBadge: {
-    position: 'absolute',
-    top: 0,
-    right: -2,
-    width: 8,
-    height: 8,
-    backgroundColor: '#FFB4AB',
-    borderRadius: 4,
-  },
-  tabItemActiveGradient: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  profileActiveBg: {
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: 64,
-    paddingVertical: 8,
-    borderRadius: 16,
-    gap: 4,
-  },
-  profileTextActive: {
-    color: '#0F172A',
-    fontFamily: FONTS.bold,
-    fontSize: 9,
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
   },
 });

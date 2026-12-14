@@ -16,12 +16,12 @@ export const Logo = ({ size = 150 }: LogoProps) => {
       <Svg width={width} height={height} viewBox="24 48 150 40" fill="none">
         <Defs>
           <LinearGradient id="logoBg" x1="24" y1="48" x2="64" y2="88" gradientUnits="userSpaceOnUse">
-            <Stop stopColor="#C4C1FB" />
-            <Stop offset="1" stopColor="#5DE6FF" />
+            <Stop stopColor="#27272A" />
+            <Stop offset="1" stopColor="#18181B" />
           </LinearGradient>
           <LinearGradient id="textGrad" x1="73" y1="59" x2="160" y2="77" gradientUnits="userSpaceOnUse">
-            <Stop stopColor="#DAE2FD" />
-            <Stop offset="1" stopColor="#C8C5D0" />
+            <Stop stopColor="#FAFAFA" />
+            <Stop offset="1" stopColor="#D4D4D8" />
           </LinearGradient>
         </Defs>
 

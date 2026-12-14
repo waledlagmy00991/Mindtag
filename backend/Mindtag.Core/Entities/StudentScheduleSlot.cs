@@ -35,6 +35,9 @@ public sealed class StudentScheduleSlot
     /// <summary>Optional link to a formal course if the student is enrolled.</summary>
     public Guid? CourseId { get; set; }
 
+    /// <summary>Lecture or Section; retained for the student's weekly course selection.</summary>
+    public string SessionKind { get; set; } = "Lecture";
+
     /// <summary>Slot creation timestamp (UTC).</summary>
     public DateTime CreatedAt { get; set; }
 

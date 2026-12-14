@@ -11,7 +11,7 @@ public interface ICourseService
 {
     // CRUD
     Task<PaginatedList<CourseDTO>> GetAllAsync(string? search, string? department, int page, int limit);
-    Task<CourseDTO> GetByIdAsync(Guid id);
+    Task<CourseDTO> GetByIdAsync(Guid id, Guid? viewerId = null, string? viewerRole = null);
     Task<CourseDTO> CreateAsync(Guid userId, string userRole, CreateCourseRequest request);
     Task<CourseDTO> UpdateAsync(Guid courseId, Guid userId, string userRole, PatchCourseRequest request);
     Task SoftDeleteAsync(Guid courseId); // Admin only, enforcement is mostly in controller or here

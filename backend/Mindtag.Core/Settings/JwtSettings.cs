@@ -35,4 +35,10 @@ public sealed class JwtSettings
     /// Maximum number of active refresh tokens allowed per user. Default: 5.
     /// </summary>
     public int MaxRefreshTokensPerUser { get; set; } = 5;
+
+    /// <summary>JWT issuer claim (iss) validated on every request.</summary>
+    public string Issuer { get; set; } = "mindtag-api";
+
+    /// <summary>JWT audience claim (aud) validated on every request.</summary>
+    public string Audience { get; set; } = "mindtag-clients";
 }

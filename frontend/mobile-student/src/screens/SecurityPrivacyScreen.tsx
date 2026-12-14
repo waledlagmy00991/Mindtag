@@ -1,11 +1,16 @@
-import React from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, TextInput } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { ArrowLeft, Save, Smartphone, ShieldCheck, EyeOff } from 'lucide-react-native';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, Alert, ActivityIndicator } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { ArrowLeft, Smartphone } from 'lucide-react-native';
 import * as Device from 'expo-device';
-import { COLORS, FONTS } from '../theme/theme';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../App';
+import { usePreferences } from '../context/PreferencesContext';
+import { authApi } from '../api/authApi';
+import { logout } from '../store/authSlice';
+import { useDispatch } from 'react-redux';
+import * as SecureStore from 'expo-secure-store';
+import { getDeviceFingerprint, getOrCreateDeviceId } from '../utils/device';
 
 type SecurityPrivacyScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'SecurityPrivacy'>;
 
@@ -14,406 +19,153 @@ interface Props {
 }
 
 export default function SecurityPrivacyScreen({ navigation }: Props) {
+  const { colors, fonts, t, isRtl } = usePreferences();
+  const dispatch = useDispatch();
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [requestingDevice, setRequestingDevice] = useState(false);
+
+  const hasMinLen = newPassword.length >= 8;
+  const hasUpper = /[A-Z]/.test(newPassword);
+  const hasDigit = /\d/.test(newPassword);
+
+  const handleChangePassword = async () => {
+    if (!currentPassword || !newPassword) return Alert.alert('Error', 'Please fill password fields.');
+    if (newPassword !== confirmPassword) return Alert.alert('Mismatch', 'New password and confirm password do not match.');
+    if (!hasMinLen || !hasUpper || !hasDigit) {
+      return Alert.alert('Weak Password', 'Use at least 8 characters with 1 uppercase letter and 1 digit.');
+    }
+    try {
+      setSaving(true);
+      await authApi.changePassword(currentPassword, newPassword);
+      await Promise.all([
+        SecureStore.deleteItemAsync('accessToken'),
+        SecureStore.deleteItemAsync('refreshToken'),
+      ]);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      dispatch(logout());
+      Alert.alert(isRtl ? 'تم' : 'Success', isRtl ? 'تم تغيير الباسورد. سجّل الدخول بكلمة السر الجديدة.' : 'Password changed. Sign in with your new password.');
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error?.message || 'Could not change password.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeviceReset = async () => {
+    Alert.alert(isRtl ? 'تأكيد طلب تغيير الجهاز' : 'Request device change', isRtl ? 'سيظل جهازك الحالي فعالًا إلى أن يراجع الأدمن الطلب.' : 'Your current device stays active until an administrator reviews the request.', [
+      { text: isRtl ? 'إلغاء' : 'Cancel', style: 'cancel' },
+      { text: isRtl ? 'إرسال الطلب' : 'Submit request', onPress: async () => {
+        try {
+          setRequestingDevice(true);
+          const deviceId = await getOrCreateDeviceId();
+          const fingerprint = JSON.stringify(getDeviceFingerprint());
+          await authApi.requestDeviceReset(deviceId, fingerprint, Device.osName || 'Unknown');
+          Alert.alert(isRtl ? 'تم إرسال الطلب' : 'Request submitted', isRtl ? 'ستتم مراجعة الطلب من إدارة الجامعة.' : 'University administration will review your request.');
+        } catch (error: any) {
+          Alert.alert(isRtl ? 'تعذر إرسال الطلب' : 'Request failed', error.response?.data?.error?.message || error.message || 'Please try again.');
+        } finally { setRequestingDevice(false); }
+      } },
+    ]);
+  };
+
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-            <ArrowLeft color="#F1F5F9" size={20} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Security & Privacy</Text>
-        </View>
-        <TouchableOpacity style={styles.headerRight} onPress={() => navigation.goBack()}>
-          {/* Note: The image shows an icon resembling a phone or save in the header */}
-          <View style={styles.saveIconBox}>
-            <Save color="#0F172A" size={16} />
-          </View>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+        <TouchableOpacity style={[styles.backButton, { backgroundColor: colors.inputBg }]} onPress={() => navigation.goBack()}>
+          <ArrowLeft color={colors.textDefault} size={20} style={isRtl ? { transform: [{ rotate: '180deg' }] } : undefined} />
         </TouchableOpacity>
+        <Text style={{ color: colors.textDefault, fontSize: 18, fontFamily: fonts.bold }}>{t.profile.security}</Text>
+        <View style={{ width: 38 }} />
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Change Password Section */}
-        <View style={styles.sectionHeader}>
-          <LinearGradient
-            colors={['#C4C1FB', '#5DE6FF']}
-            style={styles.sectionIndicator}
+        <Text style={[styles.sectionTitle, { color: colors.textMuted, fontFamily: fonts.bold, textAlign: isRtl ? 'right' : 'left' }]}>
+          {isRtl ? 'تغيير كلمة السر' : 'CHANGE PASSWORD'}
+        </Text>
+
+        <View style={[styles.formContainer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <TextInput
+            style={[styles.input, { backgroundColor: colors.inputBg, color: colors.textDefault, fontFamily: fonts.regular, textAlign: isRtl ? 'right' : 'left' }]}
+            placeholder={isRtl ? 'كلمة السر الحالية' : 'Current Password'}
+            placeholderTextColor={colors.textPlaceholder}
+            secureTextEntry
+            value={currentPassword}
+            onChangeText={setCurrentPassword}
           />
-          <Text style={styles.sectionTitle}>CHANGE PASSWORD</Text>
-        </View>
-
-        <View style={styles.formContainer}>
-          <View style={styles.inputContainer}>
-            <TextInput
-              style={styles.input}
-              placeholder="Current Password"
-              placeholderTextColor="#928F9A"
-              secureTextEntry
-            />
+          <TextInput
+            style={[styles.input, { backgroundColor: colors.inputBg, color: colors.textDefault, fontFamily: fonts.regular, textAlign: isRtl ? 'right' : 'left' }]}
+            placeholder={isRtl ? 'كلمة السر الجديدة' : 'New Password'}
+            placeholderTextColor={colors.textPlaceholder}
+            secureTextEntry
+            value={newPassword}
+            onChangeText={setNewPassword}
+          />
+          <View style={styles.rulesRow}>
+            <Text style={{ color: hasMinLen ? colors.success : colors.textMuted, fontSize: 11, fontFamily: fonts.bold }}>• 8+ CHARS</Text>
+            <Text style={{ color: hasUpper ? colors.success : colors.textMuted, fontSize: 11, fontFamily: fonts.bold }}>• UPPERCASE</Text>
+            <Text style={{ color: hasDigit ? colors.success : colors.textMuted, fontSize: 11, fontFamily: fonts.bold }}>• NUMBER</Text>
           </View>
+          <TextInput
+            style={[styles.input, { backgroundColor: colors.inputBg, color: colors.textDefault, fontFamily: fonts.regular, textAlign: isRtl ? 'right' : 'left' }]}
+            placeholder={isRtl ? 'تأكيد كلمة السر الجديدة' : 'Confirm Password'}
+            placeholderTextColor={colors.textPlaceholder}
+            secureTextEntry
+            value={confirmPassword}
+            onChangeText={setConfirmPassword}
+          />
 
-          <View style={styles.inputGroup}>
-            <View style={styles.inputContainer}>
-              <TextInput
-                style={styles.input}
-                placeholder="New Password"
-                placeholderTextColor="#928F9A"
-                secureTextEntry
-              />
-            </View>
-            <View style={styles.passwordRules}>
-              <View style={styles.ruleRow}>
-                <View style={[styles.ruleDot, { backgroundColor: '#10B981', shadowColor: '#10B981', shadowOpacity: 0.5, shadowRadius: 8 }]} />
-                <Text style={styles.ruleTextGreen}>8+ CHARACTERS</Text>
-              </View>
-              <View style={styles.ruleRow}>
-                <View style={[styles.ruleDot, { backgroundColor: '#10B981', shadowColor: '#10B981', shadowOpacity: 0.5, shadowRadius: 8 }]} />
-                <Text style={styles.ruleTextGreen}>SPECIAL CHAR</Text>
-              </View>
-              <View style={styles.ruleRow}>
-                <View style={styles.ruleDotDark} />
-                <Text style={styles.ruleTextDark}>UPPER CASE</Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.inputContainer}>
-            <TextInput
-              style={styles.input}
-              placeholder="Confirm Password"
-              placeholderTextColor="#928F9A"
-              secureTextEntry
-            />
-          </View>
-        </View>
-
-        <TouchableOpacity activeOpacity={0.8} style={{ marginTop: 16 }}>
-          <LinearGradient
-            colors={['#C4C1FB', '#5DE6FF']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.changePasswordBtn}
+          <TouchableOpacity
+            style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+            onPress={handleChangePassword}
+            disabled={saving}
           >
-            <Text style={styles.changePasswordBtnText}>CHANGE PASSWORD</Text>
-          </LinearGradient>
-        </TouchableOpacity>
-
-        {/* Device Security Section */}
-        <View style={[styles.sectionHeader, { marginTop: 48 }]}>
-          <LinearGradient
-            colors={['#C4C1FB', '#5DE6FF']}
-            style={styles.sectionIndicator}
-          />
-          <Text style={styles.sectionTitle}>DEVICE SECURITY</Text>
-        </View>
-
-        <View style={styles.deviceCard}>
-          <View style={styles.deviceHeaderRow}>
-            <View style={styles.deviceInfoRow}>
-              <View style={styles.deviceIconWrap}>
-                <Smartphone color="#5DE6FF" size={24} />
-              </View>
-              <View style={styles.deviceTextWrap}>
-                <Text style={styles.deviceName}>{Device.modelName || Device.deviceName || 'Unknown Device'}</Text>
-                <View style={styles.activeRow}>
-                  <View style={styles.activeDot} />
-                  <Text style={styles.activeText}>ACTIVE NOW</Text>
-                </View>
-              </View>
-            </View>
-            <View style={styles.lastSyncWrap}>
-              <Text style={styles.lastSyncTitle}>LAST SYNC</Text>
-              <Text style={styles.lastSyncTime}>2 mins{'\n'}ago</Text>
-            </View>
-          </View>
-          
-          <View style={styles.deviceDivider} />
-          
-          <Text style={styles.deviceDesc}>
-            This device is currently authorized to access your secure attendance logs and biometric signatures.
-          </Text>
-
-          <TouchableOpacity style={styles.requestDeviceBtn}>
-            <Text style={styles.requestDeviceBtnText}>REQUEST DEVICE CHANGE</Text>
+            {saving ? <ActivityIndicator color={colors.buttonText} /> : <Text style={{ color: colors.buttonText, fontFamily: fonts.bold, fontSize: 14 }}>{isRtl ? 'تحديث كلمة السر' : 'UPDATE PASSWORD'}</Text>}
           </TouchableOpacity>
         </View>
 
-        {/* Settings List */}
-        <View style={styles.settingsList}>
-          <View style={[styles.settingItem, { borderLeftColor: '#C4C1FB' }]}>
-            <ShieldCheck color="#C4C1FB" size={24} />
-            <View style={styles.settingTextWrap}>
-              <Text style={styles.settingTitle}>2FA Security</Text>
-              <Text style={styles.settingDesc}>Your account is protected with multi-factor authentication.</Text>
+        <Text style={[styles.sectionTitle, { color: colors.textMuted, fontFamily: fonts.bold, marginTop: 28, textAlign: isRtl ? 'right' : 'left' }]}>
+          {isRtl ? 'أمان الجهاز' : 'DEVICE BINDING'}
+        </Text>
+        <View style={[styles.deviceCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={{ flexDirection: isRtl ? 'row-reverse' : 'row', alignItems: 'center', gap: 12 }}>
+            <View style={[styles.deviceIconWrap, { backgroundColor: colors.transparentCyan }]}>
+              <Smartphone color={colors.primary} size={22} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: colors.textDefault, fontFamily: fonts.bold, fontSize: 16 }}>
+                {Device.modelName || Device.deviceName || 'Registered Device'}
+              </Text>
+              <Text style={{ color: colors.success, fontFamily: fonts.bold, fontSize: 11, marginTop: 2 }}>● ACTIVE</Text>
             </View>
           </View>
-
-          <View style={[styles.settingItem, { borderLeftColor: '#5DE6FF' }]}>
-            <EyeOff color="#5DE6FF" size={24} />
-            <View style={styles.settingTextWrap}>
-              <Text style={styles.settingTitle}>Privacy Mode</Text>
-              <Text style={styles.settingDesc}>Location data is only shared during active shift tracking.</Text>
-            </View>
-          </View>
+          <TouchableOpacity style={[styles.outlineBtn, { borderColor: colors.border }]} onPress={handleDeviceReset} disabled={requestingDevice}>
+            {requestingDevice ? <ActivityIndicator color={colors.primary} /> : <Text style={{ color: colors.primary, fontFamily: fonts.bold, fontSize: 12 }}>
+              {isRtl ? 'طلب تغيير الموبايل المربوط' : 'REQUEST DEVICE RESET'}
+            </Text>}
+          </TouchableOpacity>
         </View>
-
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-    backgroundColor: '#131B2E',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.05)',
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-  },
-  backButton: {
-    padding: 8,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-  },
-  headerTitle: {
-    color: '#F1F5F9',
-    fontSize: 18,
-    fontFamily: FONTS.bold,
-  },
-  headerRight: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: 'rgba(34, 211, 238, 0.20)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#F1F5F9', // As seen in image
-  },
-  saveIconBox: {
-    // Just putting the icon directly
-  },
-  scrollContent: {
-    padding: 24,
-    paddingBottom: 48,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 24,
-  },
-  sectionIndicator: {
-    width: 4,
-    height: 24,
-    borderRadius: 2,
-  },
-  sectionTitle: {
-    color: '#C8C5D0',
-    fontSize: 14,
-    fontFamily: FONTS.bold,
-    letterSpacing: 1.4,
-  },
-  formContainer: {
-    backgroundColor: '#171F33',
-    borderRadius: 24,
-    padding: 20,
-    gap: 16,
-  },
-  inputGroup: {
-    gap: 12,
-  },
-  inputContainer: {
-    backgroundColor: '#222A3D',
-    borderRadius: 24,
-    paddingHorizontal: 20,
-    paddingVertical: 18,
-  },
-  input: {
-    color: '#F1F5F9',
-    fontSize: 16,
-    fontFamily: FONTS.regular,
-  },
-  passwordRules: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 16,
-    paddingHorizontal: 8,
-  },
-  ruleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  ruleDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  ruleTextGreen: {
-    color: '#C8C5D0',
-    fontSize: 10,
-    fontFamily: FONTS.bold,
-    letterSpacing: 0.5,
-  },
-  ruleDotDark: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#2D3449',
-  },
-  ruleTextDark: {
-    color: '#928F9A',
-    fontSize: 10,
-    fontFamily: FONTS.bold,
-    letterSpacing: 0.5,
-  },
-  changePasswordBtn: {
-    paddingVertical: 16,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#5DE6FF',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 24,
-    elevation: 4,
-  },
-  changePasswordBtnText: {
-    color: '#2D2A5B',
-    fontSize: 16,
-    fontFamily: FONTS.bold,
-    letterSpacing: 1.6,
-  },
-  deviceCard: {
-    backgroundColor: '#131B2E',
-    borderRadius: 24,
-    padding: 24,
-    gap: 16,
-  },
-  deviceHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  deviceInfoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-  },
-  deviceIconWrap: {
-    width: 56,
-    height: 56,
-    backgroundColor: '#2D3449',
-    borderRadius: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  deviceTextWrap: {
-    gap: 4,
-  },
-  deviceName: {
-    color: '#DAE2FD',
-    fontSize: 18,
-    fontFamily: FONTS.bold,
-    lineHeight: 24,
-  },
-  activeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  activeDot: {
-    width: 8,
-    height: 8,
-    backgroundColor: '#10B981',
-    borderRadius: 4,
-  },
-  activeText: {
-    color: '#34D399',
-    fontSize: 12,
-    fontFamily: FONTS.bold,
-    letterSpacing: 0.3,
-  },
-  lastSyncWrap: {
-    alignItems: 'flex-end',
-  },
-  lastSyncTitle: {
-    color: '#928F9A',
-    fontSize: 10,
-    fontFamily: FONTS.bold,
-    letterSpacing: 0.5,
-  },
-  lastSyncTime: {
-    color: '#C8C5D0',
-    fontSize: 14,
-    fontFamily: FONTS.semiBold,
-    textAlign: 'right',
-  },
-  deviceDivider: {
-    height: 1,
-    backgroundColor: 'rgba(71, 70, 79, 0.2)',
-  },
-  deviceDesc: {
-    color: '#C8C5D0',
-    fontSize: 12,
-    fontFamily: FONTS.regular,
-    lineHeight: 20,
-  },
-  requestDeviceBtn: {
-    paddingVertical: 12,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: 'rgba(71, 70, 79, 0.3)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 8,
-  },
-  requestDeviceBtnText: {
-    color: '#5DE6FF',
-    fontSize: 12,
-    fontFamily: FONTS.bold,
-    letterSpacing: 1.2,
-  },
-  settingsList: {
-    marginTop: 24,
-    gap: 16,
-  },
-  settingItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#222A3D',
-    borderRadius: 24,
-    padding: 20,
-    gap: 16,
-    borderLeftWidth: 4,
-  },
-  settingTextWrap: {
-    flex: 1,
-    gap: 4,
-  },
-  settingTitle: {
-    color: '#DAE2FD',
-    fontSize: 14,
-    fontFamily: FONTS.bold,
-  },
-  settingDesc: {
-    color: '#C8C5D0',
-    fontSize: 11,
-    fontFamily: FONTS.regular,
-    lineHeight: 16,
-  },
+  container: { flex: 1 },
+  header: { height: 64, justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, borderBottomWidth: 1 },
+  backButton: { width: 38, height: 38, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
+  scrollContent: { padding: 20, paddingBottom: 60 },
+  sectionTitle: { fontSize: 12, letterSpacing: 0.8, marginBottom: 12 },
+  formContainer: { borderRadius: 22, borderWidth: 1, padding: 18, gap: 12 },
+  input: { borderRadius: 14, paddingHorizontal: 14, height: 48, fontSize: 14 },
+  rulesRow: { flexDirection: 'row', gap: 12, paddingHorizontal: 4 },
+  primaryBtn: { height: 48, borderRadius: 14, justifyContent: 'center', alignItems: 'center', marginTop: 4 },
+  deviceCard: { borderRadius: 22, borderWidth: 1, padding: 18, gap: 14 },
+  deviceIconWrap: { width: 48, height: 48, borderRadius: 14, justifyContent: 'center', alignItems: 'center' },
+  outlineBtn: { borderWidth: 1, borderRadius: 14, paddingVertical: 12, alignItems: 'center' },
 });

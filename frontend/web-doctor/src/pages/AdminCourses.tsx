@@ -1,13 +1,15 @@
-import { useState, useEffect } from 'react';
-import { Search, Plus, Edit2, Trash2, Clock } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Search, Plus, Edit2, Trash2, Clock, FolderOpen, FileSpreadsheet, Users } from 'lucide-react';
 import { apiClient } from '../api/client';
-
-interface ScheduleSlot {
-  dayOfWeek: number;
-  startTime: string;
-  endTime: string;
-  room?: string;
-}
+import axios from 'axios';
+import { useTranslation } from '../i18n/translations';
+import CourseFormModal, {
+  type CourseFormState,
+  type CourseScheduleSlot,
+  type DoctorOption,
+  type TeachingAssistantOption,
+} from '../components/CourseFormModal';
 
 interface Course {
   id: string;
@@ -16,44 +18,43 @@ interface Course {
   description?: string;
   creditHours: number;
   doctor?: { id: string; fullName: string; title?: string };
-  schedules?: ScheduleSlot[];
-}
-
-interface Doctor {
-  id: string;
-  fullName: string;
-  title?: string;
+  schedules?: CourseScheduleSlot[];
+  staffMembers?: Array<{ userId: string; fullName: string; email: string; role: string; title?: string }>;
 }
 
 export default function AdminCourses() {
+  const { t, isRtl } = useTranslation();
+  const navigate = useNavigate();
   const [courses, setCourses] = useState<Course[]>([]);
-  const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const [doctors, setDoctors] = useState<DoctorOption[]>([]);
+  const [teachingAssistants, setTeachingAssistants] = useState<TeachingAssistantOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
-  // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
-  const [formData, setFormData] = useState({ 
-    code: '', name: '', creditHours: 3, description: '', doctorId: '', schedules: [] as ScheduleSlot[] 
+  const [formData, setFormData] = useState<CourseFormState>({
+    code: '',
+    name: '',
+    creditHours: 3,
+    description: '',
+    doctorId: '',
+    teachingAssistantIds: [],
+    schedules: [],
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    fetchCourses();
-  }, [search]);
-
-  useEffect(() => {
-    fetchDoctors();
+    fetchStaffOptions();
   }, []);
 
-  const fetchCourses = async () => {
+  const fetchCourses = useCallback(async () => {
     try {
       setLoading(true);
       const params = new URLSearchParams();
       if (search) params.append('search', search);
       params.append('limit', '100');
-      
+
       const { data } = await apiClient.get(`/courses?${params.toString()}`);
       setCourses(data.data?.items || []);
     } catch (err) {
@@ -61,92 +62,102 @@ export default function AdminCourses() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [search]);
 
-  const fetchDoctors = async () => {
+  useEffect(() => {
+    fetchCourses();
+  }, [fetchCourses]);
+
+  const fetchStaffOptions = async () => {
     try {
-      const { data } = await apiClient.get('/admin/users?role=Doctor&limit=100');
-      setDoctors(data.data?.items || []);
+      const [docsRes, tasRes] = await Promise.all([
+        apiClient.get('/admin/users?role=Doctor&limit=100'),
+        apiClient.get('/courses/available-tas').catch(() => ({ data: { data: [] } })),
+      ]);
+      setDoctors(docsRes.data.data?.items || []);
+      setTeachingAssistants(tasRes.data.data || []);
     } catch (err) {
-      console.error('Failed to fetch doctors', err);
+      console.error('Failed to fetch doctors/TAs', err);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this course?')) return;
+    if (!confirm(isRtl ? 'متأكد من مسح المادة دي؟' : 'Are you sure you want to delete this course?')) return;
     try {
       await apiClient.delete(`/courses/${id}`);
       fetchCourses();
-    } catch (err: any) {
-      alert(err.response?.data?.error?.message || 'Failed to delete course');
+    } catch (err: unknown) {
+      alert((axios.isAxiosError(err) ? err.response?.data?.error?.message : undefined) || 'Failed to delete course');
     }
   };
 
   const handleOpenAdd = () => {
     setEditingCourse(null);
-    setFormData({ code: '', name: '', creditHours: 3, description: '', doctorId: '', schedules: [] });
+    setFormData({
+      code: '',
+      name: '',
+      creditHours: 3,
+      description: '',
+      doctorId: doctors[0]?.id || '',
+      teachingAssistantIds: [],
+      schedules: [],
+    });
     setIsModalOpen(true);
   };
 
   const handleOpenEdit = (course: Course) => {
     setEditingCourse(course);
-    setFormData({ 
-      code: course.code, 
-      name: course.name, 
-      creditHours: course.creditHours || 3, 
+    setFormData({
+      code: course.code,
+      name: course.name,
+      creditHours: course.creditHours || 3,
       description: course.description || '',
       doctorId: course.doctor?.id || '',
-      schedules: course.schedules?.map(s => ({
-        dayOfWeek: s.dayOfWeek,
-        startTime: s.startTime.substring(0, 5),
-        endTime: s.endTime.substring(0, 5),
-        room: s.room
-      })) || []
+      teachingAssistantIds: (course.staffMembers || []).map(s => s.userId),
+      schedules:
+        course.schedules?.map(s => ({
+          dayOfWeek: s.dayOfWeek,
+          startTime: String(s.startTime).substring(0, 5),
+          endTime: String(s.endTime).substring(0, 5),
+          room: s.room,
+        })) || [],
     });
     setIsModalOpen(true);
   };
 
-  const addSchedule = () => setFormData(p => ({...p, schedules: [...p.schedules, { dayOfWeek: 0, startTime: '10:00', endTime: '12:00', room: '' }] }));
-  const removeSchedule = (idx: number) => setFormData(p => ({...p, schedules: p.schedules.filter((_, i) => i !== idx)}));
-  const updateSchedule = (idx: number, field: string, value: any) => setFormData(p => {
-    const s = [...p.schedules];
-    (s[idx] as any)[field] = value;
-    return {...p, schedules: s};
-  });
-
   const handleSaveCourse = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!formData.doctorId) {
+      alert(isRtl ? 'من فضلك اختار دكتور المادة.' : 'Please select an assigned doctor.');
+      return;
+    }
+
     try {
       setIsSubmitting(true);
-      const payload: any = {
+      const payload: Record<string, unknown> = {
         name: formData.name,
         creditHours: formData.creditHours,
         description: formData.description,
+        doctorId: formData.doctorId,
+        teachingAssistantIds: formData.teachingAssistantIds || [],
         schedules: formData.schedules.map(s => ({
           dayOfWeek: s.dayOfWeek,
           startTime: s.startTime.length === 5 ? `${s.startTime}:00` : s.startTime,
           endTime: s.endTime.length === 5 ? `${s.endTime}:00` : s.endTime,
-          room: s.room || null
-        }))
+          room: s.room || null,
+        })),
       };
-      
+
       if (editingCourse) {
-        // Edit course
         await apiClient.patch(`/courses/${editingCourse.id}`, payload);
       } else {
-        // Add course
         payload.code = formData.code;
-        payload.doctorId = formData.doctorId; // Admin must pass this
-        if (!payload.doctorId) {
-          alert('Please select an assigned doctor.');
-          return;
-        }
         await apiClient.post('/courses', payload);
       }
       setIsModalOpen(false);
       fetchCourses();
-    } catch (err: any) {
-      alert(err.response?.data?.error?.message || 'Failed to save course');
+    } catch (err: unknown) {
+      alert((axios.isAxiosError(err) ? err.response?.data?.error?.message : undefined) || 'Failed to save course');
     } finally {
       setIsSubmitting(false);
     }
@@ -154,59 +165,66 @@ export default function AdminCourses() {
 
   return (
     <div className="p-8 max-w-7xl mx-auto">
-      <div className="mb-8 flex justify-between items-center">
+      <div className="mb-8 flex flex-wrap justify-between items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-textMain mb-1">Manage Courses</h1>
-          <p className="text-textLight">Add, edit, assign, or delete platform subjects and courses.</p>
+          <h1 className="text-2xl font-bold text-textMain mb-1">{t.nav.manageCourses}</h1>
+          <p className="text-textLight">
+            {isRtl
+              ? 'إضافة وتعديل المواد، تعيين الدكاترة والمعيدين، ورفع ملفات الإكسل للطلبة لكل مادة.'
+              : 'Add, edit, assign doctors and teaching assistants, and manage course rosters.'}
+          </p>
         </div>
-        <button 
+        <button
           onClick={handleOpenAdd}
           className="flex items-center gap-2 bg-primary text-white px-4 py-2 rounded-lg hover:bg-primary/90 transition font-medium"
         >
           <Plus className="w-5 h-5" />
-          Add Course
+          {isRtl ? 'إضافة مادة' : 'Add Course'}
         </button>
       </div>
 
-      <div className="bg-surface rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-        {/* Filters */}
-        <div className="p-4 border-b border-gray-200 bg-gray-50 flex gap-4">
+      <div className="bg-surface rounded-xl border border-borderSubtle shadow-sm overflow-hidden">
+        <div className="p-4 border-b border-borderSubtle bg-surfaceMuted flex gap-4">
           <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+            <Search className="absolute start-3 top-1/2 -translate-y-1/2 w-5 h-5 text-textLight" />
             <input
               type="text"
-              placeholder="Search courses by code or name..."
+              placeholder={isRtl ? 'ابحث بكود أو اسم المادة...' : 'Search courses by code or name...'}
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-primary outline-none transition"
+              onChange={e => setSearch(e.target.value)}
+              className="w-full ps-10 pe-4 py-2 border border-borderSubtle bg-surface text-textMain rounded-lg focus:ring-2 focus:ring-primary focus:border-primary outline-none transition"
             />
           </div>
         </div>
 
-        {/* Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-start border-collapse">
             <thead>
-              <tr className="bg-gray-50 text-xs font-semibold text-textLight uppercase tracking-wider border-b border-gray-200">
-                <th className="px-6 py-4">Code</th>
-                <th className="px-6 py-4">Course Name</th>
-                <th className="px-6 py-4">Credit Hours</th>
-                <th className="px-6 py-4">Assigned Doctor</th>
-                <th className="px-6 py-4 text-right">Actions</th>
+              <tr className="bg-surfaceMuted text-xs font-semibold text-textLight uppercase tracking-wider border-b border-borderSubtle">
+                <th className="px-6 py-4">{isRtl ? 'الكود' : 'Code'}</th>
+                <th className="px-6 py-4">{isRtl ? 'اسم المادة' : 'Course Name'}</th>
+                <th className="px-6 py-4">{t.dashboard.credits}</th>
+                <th className="px-6 py-4">{t.archive.instructor}</th>
+                <th className="px-6 py-4">{isRtl ? 'المعيدين' : 'TAs'}</th>
+                <th className="px-6 py-4 text-end">{t.common.actions}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-200">
+            <tbody className="divide-y divide-borderSubtle">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-8 text-center text-textLight">Loading courses...</td>
+                  <td colSpan={6} className="px-6 py-8 text-center text-textLight">
+                    {t.common.loading}
+                  </td>
                 </tr>
               ) : courses.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-8 text-center text-textLight">No courses found.</td>
+                  <td colSpan={6} className="px-6 py-8 text-center text-textLight">
+                    {t.dashboard.noCourses}
+                  </td>
                 </tr>
               ) : (
                 courses.map(course => (
-                  <tr key={course.id} className="hover:bg-gray-50 transition-colors">
+                  <tr key={course.id} className="hover:bg-surfaceMuted/60 transition-colors">
                     <td className="px-6 py-4">
                       <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
                         {course.code}
@@ -214,30 +232,63 @@ export default function AdminCourses() {
                     </td>
                     <td className="px-6 py-4">
                       <div className="font-medium text-textMain">{course.name}</div>
-                      {course.description && <div className="text-sm text-textLight truncate max-w-xs">{course.description}</div>}
+                      {course.description && (
+                        <div className="text-sm text-textLight truncate max-w-xs">{course.description}</div>
+                      )}
                     </td>
                     <td className="px-6 py-4">
                       <div className="text-sm text-textMain flex items-center gap-1.5">
-                        <Clock className="w-4 h-4 text-gray-400" />
+                        <Clock className="w-4 h-4 text-textLight" />
                         {course.creditHours}
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <div className="text-sm text-textMain font-medium">{course.doctor?.title} {course.doctor?.fullName}</div>
+                      <div className="text-sm text-textMain font-medium">
+                        {course.doctor?.title ? `${course.doctor.title} ` : ''}
+                        {course.doctor?.fullName}
+                      </div>
                     </td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex justify-end gap-2">
-                        <button 
+                    <td className="px-6 py-4">
+                      <span className="text-xs font-semibold text-textLight">
+                        {(course.staffMembers || []).length > 0
+                          ? course.staffMembers!.map(s => s.fullName).join('، ')
+                          : '—'}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 text-end">
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          onClick={() => navigate(`/app/courses/${course.id}/manage?tab=folders`)}
+                          className="p-2 text-primary hover:bg-primary/10 rounded-lg transition-colors"
+                          title={t.dashboard.foldersBtn}
+                        >
+                          <FolderOpen className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => navigate(`/app/courses/${course.id}/manage?tab=students`)}
+                          className="p-2 text-emerald-500 hover:bg-emerald-500/10 rounded-lg transition-colors"
+                          title={t.dashboard.importExcelBtn}
+                        >
+                          <FileSpreadsheet className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => navigate(`/app/courses/${course.id}/manage?tab=schedules`)}
+                          className="p-2 text-indigo-500 hover:bg-indigo-500/10 rounded-lg transition-colors"
+                          title={isRtl ? 'المواعيد والمعيدين' : 'Schedules & TAs'}
+                        >
+                          <Users className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={() => handleOpenEdit(course)}
-                          className="p-2 text-gray-400 hover:text-primary transition-colors hover:bg-primary/10 rounded-lg"
-                          title="Edit Course"
+                          className="p-2 text-textLight hover:text-primary transition-colors hover:bg-primary/10 rounded-lg"
+                          title={isRtl ? 'تعديل المادة' : 'Edit Course'}
                         >
                           <Edit2 className="w-5 h-5" />
                         </button>
-                        <button 
+                        <button
                           onClick={() => handleDelete(course.id)}
-                          className="p-2 text-gray-400 hover:text-danger transition-colors hover:bg-danger/10 rounded-lg"
-                          title="Delete Course"
+                          className="p-2 text-textLight hover:text-danger transition-colors hover:bg-danger/10 rounded-lg"
+                          title={t.common.delete}
                         >
                           <Trash2 className="w-5 h-5" />
                         </button>
@@ -251,87 +302,18 @@ export default function AdminCourses() {
         </div>
       </div>
 
-      {/* Add / Edit Course Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-lg w-full max-w-md max-h-[90vh] overflow-y-auto">
-            <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50 rounded-t-xl">
-              <h2 className="text-xl font-bold text-gray-800">
-                {editingCourse ? 'Edit Course' : 'Add New Course'}
-              </h2>
-              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600">
-                ✕
-              </button>
-            </div>
-            <form onSubmit={handleSaveCourse} className="p-6 space-y-4">
-              {!editingCourse && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Course Code</label>
-                  <input required type="text" placeholder="e.g. CS101" value={formData.code} onChange={e => setFormData({...formData, code: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none uppercase" />
-                </div>
-              )}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Course Name</label>
-                <input required type="text" placeholder="e.g. Introduction to CS" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Credit Hours</label>
-                <input required type="number" min="1" max="10" value={formData.creditHours} onChange={e => setFormData({...formData, creditHours: parseInt(e.target.value)})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none" />
-              </div>
-              {!editingCourse && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Assigned Doctor</label>
-                  <select required value={formData.doctorId} onChange={e => setFormData({...formData, doctorId: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none">
-                    <option value="" disabled>Select a Doctor</option>
-                    {doctors.map(d => (
-                      <option key={d.id} value={d.id}>{d.title} {d.fullName}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Description (Optional)</label>
-                <textarea rows={3} value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none resize-none" />
-              </div>
-              
-              <div className="border-t border-gray-100 mt-4 pt-4">
-                <div className="flex justify-between items-center mb-3">
-                  <label className="block text-sm font-medium text-gray-700">Lecture Schedules</label>
-                  <button type="button" onClick={addSchedule} className="text-sm font-medium text-primary flex items-center gap-1 hover:underline">
-                    <Plus className="w-4 h-4"/> Add Slot
-                  </button>
-                </div>
-                {formData.schedules.map((slot, idx) => (
-                  <div key={idx} className="flex gap-2 mb-3 items-center bg-gray-50 p-2.5 rounded-lg border border-gray-200">
-                    <select value={slot.dayOfWeek} onChange={e => updateSchedule(idx, 'dayOfWeek', parseInt(e.target.value))} className="border border-gray-300 p-1.5 rounded-md text-sm flex-1 outline-none focus:ring-1 focus:ring-primary">
-                      <option value={0}>Sunday</option>
-                      <option value={1}>Monday</option>
-                      <option value={2}>Tuesday</option>
-                      <option value={3}>Wednesday</option>
-                      <option value={4}>Thursday</option>
-                      <option value={5}>Friday</option>
-                      <option value={6}>Saturday</option>
-                    </select>
-                    <input type="time" value={slot.startTime} onChange={e => updateSchedule(idx, 'startTime', e.target.value)} required className="border border-gray-300 p-1.5 rounded-md text-sm w-24 outline-none focus:ring-1 focus:ring-primary" />
-                    <span className="text-gray-400 font-medium">-</span>
-                    <input type="time" value={slot.endTime} onChange={e => updateSchedule(idx, 'endTime', e.target.value)} required className="border border-gray-300 p-1.5 rounded-md text-sm w-24 outline-none focus:ring-1 focus:ring-primary" />
-                    <input type="text" placeholder="Room/Hall" value={slot.room || ''} onChange={e => updateSchedule(idx, 'room', e.target.value)} className="border border-gray-300 p-1.5 rounded-md text-sm w-24 outline-none focus:ring-1 focus:ring-primary" />
-                    <button type="button" onClick={() => removeSchedule(idx)} className="text-danger hover:bg-red-50 p-1.5 rounded-md transition-colors" title="Remove slot">✕</button>
-                  </div>
-                ))}
-                {formData.schedules.length === 0 && <div className="text-sm text-gray-500 italic">No schedules added. Students won't see lecture times.</div>}
-              </div>
-
-              <div className="pt-4 flex gap-3 justify-end border-t border-gray-100 mt-6">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition font-medium">Cancel</button>
-                <button type="submit" disabled={isSubmitting} className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition font-medium disabled:opacity-70">
-                  {isSubmitting ? 'Saving...' : 'Save Course'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <CourseFormModal
+        isOpen={isModalOpen}
+        isEditing={!!editingCourse}
+        formData={formData}
+        setFormData={setFormData}
+        onClose={() => setIsModalOpen(false)}
+        onSubmit={handleSaveCourse}
+        isSubmitting={isSubmitting}
+        doctors={doctors}
+        teachingAssistants={teachingAssistants}
+        canManageTeachingAssistants={true}
+      />
     </div>
   );
 }

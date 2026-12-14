@@ -9,12 +9,16 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../App';
 import { Logo } from '../assets/Logo';
 
+import { usePreferences } from '../context/PreferencesContext';
+import { isUniversityAccount } from '../utils/accountTier';
+
 interface Props {
   navigation: NativeStackNavigationProp<RootStackParamList, 'Splash'>;
 }
 
 export default function SplashScreen({ navigation }: Props) {
   const dispatch = useDispatch();
+  const { colors, fonts } = usePreferences();
   const [showReset, setShowReset] = useState(false);
 
   useEffect(() => {
@@ -54,13 +58,15 @@ export default function SplashScreen({ navigation }: Props) {
 
         clearTimeout(timeout);
         
-        // Derive isProfileComplete from backend data (DTO doesn't include it directly)
-        // A student has a complete profile if they have a studentId
-        const isProfileComplete = userData.role === 'Student' 
-          ? !!userData.studentId 
-          : true;
+        // Personal accounts skip university ProfileSetup completely and enter Personal Mode directly.
+        const isUniversity = isUniversityAccount(userData);
+        const isProfileComplete = !isUniversity
+          ? true
+          : userData.role === 'Student'
+            ? !!userData.studentId
+            : true;
 
-        console.log('SplashScreen: isProfileComplete =', isProfileComplete);
+        console.log('SplashScreen: isUniversity =', isUniversity, 'isProfileComplete =', isProfileComplete);
 
         // Dispatch credentials — React Navigation's conditional rendering in App.tsx 
         // will automatically show the correct screen based on isAuthenticated + isProfileComplete
@@ -87,6 +93,11 @@ export default function SplashScreen({ navigation }: Props) {
       } catch (err: any) {
         clearTimeout(timeout);
         console.log('SplashScreen: Auto-login failed:', err?.message || err);
+        await Promise.all([
+          SecureStore.deleteItemAsync('accessToken').catch(() => undefined),
+          SecureStore.deleteItemAsync('refreshToken').catch(() => undefined),
+        ]);
+        dispatch(logout());
         navigation.replace('Login');
       }
     };
@@ -109,21 +120,23 @@ export default function SplashScreen({ navigation }: Props) {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={styles.logoContainer}>
-        <Logo size={80} />
-        <Text style={styles.appName}>Mindtag</Text>
-        <Text style={styles.tagline}>Smart Academic Presence</Text>
+        <View style={[styles.brandMark, { backgroundColor: colors.primary }]}>
+          <Text style={{ color: colors.buttonText, fontFamily: fonts.black, fontSize: 28 }}>M</Text>
+        </View>
+        <Text style={[styles.appName, { color: colors.textDefault, fontFamily: fonts.extraBold }]}>Mindtag</Text>
+        <Text style={[styles.tagline, { color: colors.textMuted, fontFamily: fonts.regular }]}>Academic Workspace</Text>
       </View>
-      
+
       <View style={styles.footer}>
-        <ActivityIndicator color={COLORS.primary} size="large" />
+        <ActivityIndicator color={colors.primary} size="small" />
         {showReset && (
-          <TouchableOpacity 
-            style={styles.resetBtn} 
+          <TouchableOpacity
+            style={[styles.resetBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
             onPress={handleManualReset}
           >
-            <Text style={styles.resetText}>Stuck? Press to Reset & Log In</Text>
+            <Text style={[styles.resetText, { color: colors.textDefault, fontFamily: fonts.bold }]}>Reset Session</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -134,41 +147,41 @@ export default function SplashScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0B1326',
     alignItems: 'center',
     justifyContent: 'center',
   },
   logoContainer: {
     alignItems: 'center',
   },
+  brandMark: {
+    width: 60,
+    height: 60,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   appName: {
-    fontSize: 32,
-    fontFamily: FONTS.black,
-    color: '#FFF',
+    fontSize: 28,
     marginTop: 16,
+    letterSpacing: -0.5,
   },
   tagline: {
-    fontSize: 16,
-    fontFamily: FONTS.medium,
-    color: 'rgba(255, 255, 255, 0.5)',
-    marginTop: 8,
+    fontSize: 14,
+    marginTop: 6,
   },
   footer: {
     position: 'absolute',
     bottom: 50,
     alignItems: 'center',
-    gap: 20,
+    gap: 16,
   },
   resetBtn: {
-    padding: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
   },
   resetText: {
-    color: COLORS.primary,
-    fontFamily: FONTS.bold,
     fontSize: 12,
   }
 });

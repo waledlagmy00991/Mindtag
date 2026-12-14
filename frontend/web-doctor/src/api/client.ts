@@ -22,9 +22,9 @@ apiClient.interceptors.request.use(
 );
 
 let isRefreshing = false;
-let failedQueue: Array<{ resolve: (token: string) => void; reject: (err: any) => void }> = [];
+let failedQueue: Array<{ resolve: (token: string) => void; reject: (err: unknown) => void }> = [];
 
-const processQueue = (error: any, token: string | null = null) => {
+const processQueue = (error: unknown, token: string | null = null) => {
   failedQueue.forEach(prom => {
     if (error) {
       prom.reject(error);
@@ -40,7 +40,9 @@ apiClient.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    const requestUrl = String(originalRequest?.url ?? '');
+    const isAuthEndpoint = /\/auth\/(login|register|refresh|device-reset-request)(\?|$)/i.test(requestUrl);
+    if (error.response?.status === 401 && !isAuthEndpoint && !originalRequest._retry) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });
@@ -58,16 +60,25 @@ apiClient.interceptors.response.use(
       const refreshToken = useAuthStore.getState().refreshToken;
 
       try {
-        const { data } = await axios.post('/api/auth/refresh', { refreshToken });
-        useAuthStore.getState().setTokens(data.accessToken, data.refreshToken);
-        apiClient.defaults.headers.common['Authorization'] = 'Bearer ' + data.accessToken;
-        processQueue(null, data.accessToken);
+        if (!refreshToken) throw new Error('No refresh token is available.');
+        const refreshUrl = import.meta.env.PROD ? '/auth/refresh' : '/api/auth/refresh';
+        const { data } = await axios.post(refreshUrl, { refreshToken });
+        const payload = data?.data ?? data;
+        const nextAccessToken = payload?.accessToken;
+        const nextRefreshToken = payload?.refreshToken;
+        if (!nextAccessToken || !nextRefreshToken) {
+          throw new Error('Malformed refresh token response.');
+        }
+        useAuthStore.getState().setTokens(nextAccessToken, nextRefreshToken);
+        apiClient.defaults.headers.common['Authorization'] = 'Bearer ' + nextAccessToken;
+        processQueue(null, nextAccessToken);
         
-        originalRequest.headers.Authorization = 'Bearer ' + data.accessToken;
+        originalRequest.headers.Authorization = 'Bearer ' + nextAccessToken;
         return apiClient(originalRequest);
       } catch (err) {
         processQueue(err, null);
-        useAuthStore.getState().logout();
+        const refreshFailedWithAuthError = axios.isAxiosError(err) && [400, 401, 403].includes(err.response?.status ?? 0);
+        if (refreshFailedWithAuthError) useAuthStore.getState().logout();
         return Promise.reject(err);
       } finally {
         isRefreshing = false;

@@ -12,6 +12,7 @@ public class MemoryCacheRedisService : IRedisService
 {
     private readonly IMemoryCache _cache;
     private readonly ConcurrentDictionary<string, long> _counters = new();
+    private readonly object _lock = new();
 
     public MemoryCacheRedisService(IMemoryCache cache)
     {
@@ -22,13 +23,13 @@ public class MemoryCacheRedisService : IRedisService
     {
         if (_cache.TryGetValue(key, out string? value))
         {
-            return Task.FromResult(value);
+            return Task.FromResult<string?>(value);
         }
         
         // Also check counters just in case they requested an incremented integer
         if (_counters.TryGetValue(key, out var longVal))
         {
-            return Task.FromResult(longVal.ToString());
+            return Task.FromResult<string?>(longVal.ToString());
         }
 
         return Task.FromResult<string?>(null);
@@ -46,6 +47,19 @@ public class MemoryCacheRedisService : IRedisService
             _cache.Set(key, value, TimeSpan.FromDays(30)); 
         }
         return Task.CompletedTask;
+    }
+
+    public Task<bool> SetIfNotExistsAsync(string key, string value, TimeSpan expiry)
+    {
+        lock (_lock)
+        {
+            if (_cache.TryGetValue(key, out _))
+            {
+                return Task.FromResult(false);
+            }
+            _cache.Set(key, value, expiry);
+            return Task.FromResult(true);
+        }
     }
 
     public Task DeleteAsync(string key)

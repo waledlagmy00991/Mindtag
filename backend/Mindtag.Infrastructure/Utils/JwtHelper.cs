@@ -27,8 +27,10 @@ public sealed class JwtHelper
         {
             ValidateIssuerSigningKey = true,
             IssuerSigningKey = key,
-            ValidateIssuer = false,
-            ValidateAudience = false,
+            ValidateIssuer = true,
+            ValidIssuer = string.IsNullOrWhiteSpace(_settings.Issuer) ? "mindtag-api" : _settings.Issuer,
+            ValidateAudience = true,
+            ValidAudience = string.IsNullOrWhiteSpace(_settings.Audience) ? "mindtag-clients" : _settings.Audience,
             ValidateLifetime = true,
             ClockSkew = TimeSpan.Zero
         };
@@ -38,17 +40,21 @@ public sealed class JwtHelper
     /// Generate a signed JWT access token with userId, role, and email claims.
     /// Expires after <see cref="JwtSettings.AccessExpiryMinutes"/> minutes.
     /// </summary>
-    public string GenerateAccessToken(Guid userId, string role, string email)
+    public string GenerateAccessToken(Guid userId, string role, string email, bool mustChangePassword = false, DateTime? authenticatedAtUtc = null)
     {
         var claims = new[]
         {
             new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
             new Claim(ClaimTypes.Role, role),
             new Claim(ClaimTypes.Email, email),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new Claim("must_change_password", mustChangePassword ? "true" : "false"),
+            new Claim("auth_time", new DateTimeOffset(authenticatedAtUtc ?? DateTime.UtcNow).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture))
         };
 
         var token = new JwtSecurityToken(
+            issuer: string.IsNullOrWhiteSpace(_settings.Issuer) ? "mindtag-api" : _settings.Issuer,
+            audience: string.IsNullOrWhiteSpace(_settings.Audience) ? "mindtag-clients" : _settings.Audience,
             claims: claims,
             expires: DateTime.UtcNow.AddMinutes(_settings.AccessExpiryMinutes),
             signingCredentials: _signingCredentials);
@@ -62,7 +68,7 @@ public sealed class JwtHelper
     /// </summary>
     public static string GenerateRefreshToken()
     {
-        return Guid.NewGuid().ToString("N"); // 32 hex chars
+        return Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     }
 
     /// <summary>

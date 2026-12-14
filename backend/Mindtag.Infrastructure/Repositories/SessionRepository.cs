@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Mindtag.Core.Entities;
 using Mindtag.Core.Enums;
+using Mindtag.Core.DTOs.Session;
 using Mindtag.Core.Interfaces;
 using Mindtag.Infrastructure.Data;
 
@@ -18,26 +19,42 @@ public sealed class SessionRepository : ISessionRepository
     public async Task<Session?> GetByIdAsync(Guid id)
     {
         return await _db.Sessions
+            .Include(s => s.Doctor)
             .Include(s => s.Course)
                 .ThenInclude(c => c.Doctor)
             .Include(s => s.Course)
                 .ThenInclude(c => c.Schedules)
+            .Include(s => s.Course)
+                .ThenInclude(c => c.StaffMembers)
             .FirstOrDefaultAsync(s => s.Id == id);
     }
 
-    public async Task<IReadOnlyCollection<Session>> GetActiveSessionsAsync()
+    public async Task<IReadOnlyCollection<ActiveSessionQrInfo>> GetActiveSessionsForQrRotationAsync(int skip, int take, CancellationToken cancellationToken = default)
     {
         return await _db.Sessions
-            .Include(s => s.Course)
-                .ThenInclude(c => c.Doctor)
+            .AsNoTracking()
             .Where(s => s.Status == SessionStatus.Active)
-            .ToListAsync();
+            .OrderBy(s => s.Id)
+            .Skip(Math.Max(skip, 0))
+            .Take(Math.Clamp(take, 1, 500))
+            .Select(s => new ActiveSessionQrInfo(
+                s.Id,
+                s.Course.Code,
+                s.Doctor != null ? s.Doctor.FullName : s.Course.Doctor.FullName,
+                s.Course.Schedules.OrderBy(schedule => schedule.Id).Select(schedule => schedule.Room).FirstOrDefault()))
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<Session?> GetActiveSessionByCourseAsync(Guid courseId)
     {
         return await _db.Sessions
             .FirstOrDefaultAsync(s => s.CourseId == courseId && s.Status == SessionStatus.Active);
+    }
+
+    public async Task<Session?> GetActiveSessionByCourseAndDoctorAsync(Guid courseId, Guid doctorId)
+    {
+        return await _db.Sessions
+            .FirstOrDefaultAsync(s => s.CourseId == courseId && s.DoctorId == doctorId && s.Status == SessionStatus.Active);
     }
 
     public async Task<Session> CreateAsync(Session session)
@@ -47,16 +64,13 @@ public sealed class SessionRepository : ISessionRepository
         return session;
     }
 
-    public async Task UpdateQrTokenAsync(Guid sessionId, string newToken, DateTime expiresAt)
+    public async Task UpdateQrTokenAsync(Guid sessionId, string newToken, DateTime expiresAt, CancellationToken cancellationToken = default)
     {
-        var session = await _db.Sessions
-            .FirstOrDefaultAsync(s => s.Id == sessionId && s.Status == SessionStatus.Active);
-        if (session is not null)
-        {
-            session.CurrentQrToken = newToken;
-            session.QrExpiresAt = expiresAt;
-            await _db.SaveChangesAsync();
-        }
+        await _db.Sessions
+            .Where(session => session.Id == sessionId && session.Status == SessionStatus.Active)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(session => session.CurrentQrToken, newToken)
+                .SetProperty(session => session.QrExpiresAt, expiresAt), cancellationToken);
     }
 
     public async Task IncrementPresentCountAsync(Guid sessionId)
@@ -65,6 +79,17 @@ public sealed class SessionRepository : ISessionRepository
         if (session is not null)
         {
             session.TotalPresent += 1;
+            await _db.SaveChangesAsync();
+        }
+    }
+
+    public async Task UpdateLocationAsync(Guid sessionId, double latitude, double longitude)
+    {
+        var session = await _db.Sessions.FindAsync(sessionId);
+        if (session is not null)
+        {
+            session.LocationLat = latitude;
+            session.LocationLng = longitude;
             await _db.SaveChangesAsync();
         }
     }

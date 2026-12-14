@@ -11,6 +11,9 @@ public enum UserRole
     /// <summary>Doctor/Professor — starts sessions, displays QR, manages courses.</summary>
     Doctor,
 
+    /// <summary>Teaching Assistant — manages assigned courses, sections, materials, and posts.</summary>
+    TeachingAssistant,
+
     /// <summary>Administrator — manages users, courses, and system settings.</summary>
     Admin
 }

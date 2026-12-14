@@ -45,7 +45,8 @@ public sealed class AttendanceRepository : IAttendanceRepository
     public async Task<IReadOnlyCollection<AttendanceRecord>> GetBySessionAsync(Guid sessionId)
     {
         return await _db.AttendanceRecords
-            .Include(a => a.Student) // Needs student name
+            .Include(a => a.Student)
+                .ThenInclude(s => s.StudentProfile)
             .Where(a => a.SessionId == sessionId)
             .OrderByDescending(a => a.ScannedAt)
             .AsNoTracking()
@@ -92,7 +93,7 @@ public sealed class AttendanceRepository : IAttendanceRepository
     {
         return await _db.Enrollments
             .Include(e => e.Course)
-                .ThenInclude(c => c.Sessions.Where(s => s.Status == SessionStatus.Ended))
+                .ThenInclude(c => c.Sessions.Where(s => s.Status == SessionStatus.Ended || s.AttendanceRecords.Any(a => a.StudentId == studentId)))
                     .ThenInclude(s => s.AttendanceRecords.Where(a => a.StudentId == studentId))
             .Where(e => e.StudentId == studentId)
             .AsNoTracking()

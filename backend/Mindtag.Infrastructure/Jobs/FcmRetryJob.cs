@@ -32,7 +32,7 @@ public sealed class FcmRetryJob
         {
             var message = new Message
             {
-                Token = fcmToken,
+                Fid = fcmToken,
                 Notification = new Notification
                 {
                     Title = title,

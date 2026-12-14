@@ -17,9 +17,9 @@ public sealed class AttendanceRulesSettings
     public int MaxDistanceMeters { get; set; } = 400;
 
     /// <summary>
-    /// Maximum acceptable GPS accuracy (in meters). Scans with higher values are rejected. Default: 50.
+    /// Maximum acceptable GPS accuracy (in meters). Scans with higher values are rejected. Default: 200.
     /// </summary>
-    public int MaxGpsAccuracyMeters { get; set; } = 50;
+    public int MaxGpsAccuracyMeters { get; set; } = 200;
 
     /// <summary>
     /// Minutes after session start before attendance is marked as Late. Default: 15.
@@ -27,14 +27,24 @@ public sealed class AttendanceRulesSettings
     public int LateThresholdMinutes { get; set; } = 15;
 
     /// <summary>
-    /// Minutes after session start when attendance window closes. Default: 30.
+    /// Minutes after session start when attendance window closes. Default: 240 (4 hours).
     /// </summary>
-    public int AttendanceClosedMinutes { get; set; } = 30;
+    public int AttendanceClosedMinutes { get; set; } = 240;
 
     /// <summary>
-    /// Hours after which a session is automatically ended by the background job. Default: 3.
+    /// Hours after a scheduled class start during which a QR session can be opened and stay active. Default: 4.
     /// </summary>
-    public int SessionAutoEndHours { get; set; } = 3;
+    public int SessionWindowHours { get; set; } = 4;
+
+    /// <summary>
+    /// Hours after which a session is automatically ended by the background job. Default: 4.
+    /// </summary>
+    public int SessionAutoEndHours { get; set; } = 4;
+
+    /// <summary>
+    /// Campus timezone ID used to evaluate weekly course schedules. Default: Egypt Standard Time.
+    /// </summary>
+    public string CampusTimeZoneId { get; set; } = "Egypt Standard Time";
 
     /// <summary>
     /// Default absence limit per course when not overridden by the doctor. Default: 5.

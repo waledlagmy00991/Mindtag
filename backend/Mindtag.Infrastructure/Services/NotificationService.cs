@@ -89,6 +89,8 @@ public sealed class NotificationService : INotificationService
 
     public async Task<(IReadOnlyCollection<NotificationDTO> items, int total)> GetMyHistoryAsync(Guid userId, int page, int limit)
     {
+        page = Math.Clamp(page, 1, 10_000);
+        limit = Math.Clamp(limit, 1, 100);
         var (items, total) = await _notificationRepo.GetByUserIdAsync(userId, page, limit);
         var dtos = items.Select(n => new NotificationDTO(n.Id, n.Type, n.Title, n.Body, n.Data, n.IsRead, n.CreatedAt)).ToList();
         return (dtos, total);

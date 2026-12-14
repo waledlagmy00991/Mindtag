@@ -6,4 +6,5 @@ namespace Mindtag.Core.Interfaces;
 public interface IFcmService
 {
     Task SendAsync(string fcmToken, string title, string body, Dictionary<string, string>? data = null);
+    Task SendMulticastAsync(IReadOnlyList<string> fcmTokens, string title, string body, Dictionary<string, string>? data = null);
 }

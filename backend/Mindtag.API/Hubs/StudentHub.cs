@@ -28,7 +28,7 @@ public sealed class StudentHub : Hub
     {
         var studentId = Guid.Parse(Context.User!.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
 
-        foreach (var courseId in courseIds)
+        foreach (var courseId in courseIds.Where(id => id != Guid.Empty).Distinct().Take(100))
         {
             // Verify enrollment before adding to target broadcast group
             if (await _enrollmentRepo.ExistsAsync(studentId, courseId))

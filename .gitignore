@@ -5,6 +5,12 @@ x64/
 x86/
 [Bb]in/
 [Oo]bj/
+backend/validation-output/
+backend/validation-output-*/
+backend/publish/
+backend/Mindtag.API/private-uploads/
+backend/Mindtag.API/dev-email-previews/
+backend/Mindtag.API/.dp-keys/
 [Ll]og/
 [Ll]ogs/
 
@@ -63,3 +69,14 @@ docker-compose.override.yml
 *.cache
 *.pdb
 *.log
+
+# Local data and keys (never commit)
+**/.dp-keys/
+backend/Mindtag.API/private-uploads/
+backend/Mindtag.API/dev-email-previews/
+backend/Mindtag.API/wwwroot/uploads/
+**/.cxx/
+node_modules/
+.expo/
+*.apk
+.env

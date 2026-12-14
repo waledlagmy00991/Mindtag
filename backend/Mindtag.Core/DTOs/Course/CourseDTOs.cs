@@ -10,25 +10,35 @@ public sealed record CreateCourseRequest(
     string? Description,
     Guid? DoctorId,
     int CreditHours = 3,
-    IReadOnlyCollection<CreateScheduleRequest>? Schedules = null);
+    IReadOnlyCollection<CreateScheduleRequest>? Schedules = null,
+    IReadOnlyCollection<Guid>? TeachingAssistantIds = null);
 
 public sealed record PatchCourseRequest(
     string? Name,
     string? Description,
     int? CreditHours,
-    IReadOnlyCollection<CreateScheduleRequest>? Schedules = null);
+    IReadOnlyCollection<CreateScheduleRequest>? Schedules = null,
+    Guid? DoctorId = null,
+    IReadOnlyCollection<Guid>? TeachingAssistantIds = null);
 
 public sealed record CreateScheduleRequest(
     DayOfWeek DayOfWeek,
     TimeSpan StartTime,
     TimeSpan EndTime,
-    string Room);
+    string? Room);
 
 // ─── Responses ─────────────────────────────────────────────────────────────
 
 public sealed record CourseDoctorDTO(
     Guid Id,
     string FullName,
+    string? Title);
+
+public sealed record CourseStaffDTO(
+    Guid UserId,
+    string FullName,
+    string Email,
+    string Role,
     string? Title);
 
 public sealed record ScheduleSlotDTO(
@@ -47,4 +57,5 @@ public sealed record CourseDTO(
     bool IsActive,
     DateTime CreatedAt,
     CourseDoctorDTO Doctor,
-    IReadOnlyCollection<ScheduleSlotDTO> Schedules);
+    IReadOnlyCollection<ScheduleSlotDTO> Schedules,
+    IReadOnlyCollection<CourseStaffDTO>? StaffMembers = null);

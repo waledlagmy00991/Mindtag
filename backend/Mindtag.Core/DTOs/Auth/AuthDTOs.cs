@@ -14,7 +14,13 @@ public sealed record RegisterRequest(
     List<Guid>? CourseIds,
     string DeviceId,
     string DeviceFingerprint,
-    string Platform);
+    string Platform,
+    string? FacultyName = null,
+    string? SectionGroup = null,
+    Guid? FacultyId = null,
+    Guid? AcademicYearId = null,
+    Guid? AcademicDepartmentId = null,
+    Guid? StudentGroupId = null);
 
 public sealed record LoginRequest(
     string Email,
@@ -29,14 +35,33 @@ public sealed record LogoutRequest(string RefreshToken);
 
 public sealed record FcmTokenRequest(string FcmToken);
 
-public sealed record DeviceResetRequest(string Email);
+public sealed record TotpCodeRequest(string Code);
 
-public sealed record DeviceResetConfirmRequest(
-    string Email,
-    string Token,
+public sealed record TotpStepUpRequest(string Code);
+
+public sealed record DeviceChangeRequest(
     string NewDeviceId,
     string DeviceFingerprint,
     string Platform);
+
+public sealed record ForgotPasswordRequest(
+    string Email,
+    string? Language = "ar");
+
+public sealed record VerifyResetCodeRequest(
+    string Email,
+    string Code);
+
+public sealed record VerifyResetCodeResponse(
+    string ResetToken,
+    DateTime ExpiresAtUtc);
+
+public sealed record ResetPasswordRequest(
+    string Email,
+    string NewPassword,
+    string? ResetToken = null,
+    string? Code = null,
+    string? Language = "ar");
 
 // ─── Responses ─────────────────────────────────────────────────────────────
 
@@ -47,7 +72,16 @@ public sealed record UserDTO(
     string Role,
     string? AvatarUrl,
     bool IsProfileComplete,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string? StudentId = null,
+    string? Department = null,
+    int? Year = null,
+    string? Title = null,
+    string? FacultyName = null,
+    string? SectionGroup = null,
+    bool MustChangePassword = false,
+    bool IsUniversityAccount = true,
+    string AccountType = "University");
 
 public sealed record AuthResponseDTO(
     UserDTO User,

@@ -30,6 +30,7 @@ public sealed class DeviceBinding
     /// <summary>Last time the user was seen on this device (UTC).</summary>
     public DateTime LastSeenAt { get; set; }
 
+
     // ─── Navigation Properties ─────────────────────────────────────────────
 
     /// <summary>The bound user.</summary>

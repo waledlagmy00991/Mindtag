@@ -37,6 +37,8 @@ public class AttendanceController : ControllerBase
     [AuthorizeRoles("Student")]
     public async Task<IActionResult> GetMyAttendance([FromQuery] Guid? courseId, [FromQuery] int page = 1, [FromQuery] int limit = 20)
     {
+        page = Math.Clamp(page, 1, 10_000);
+        limit = Math.Clamp(limit, 1, 100);
         var studentId = HttpContext.GetCurrentUserId();
         var (items, total) = await _attendanceRepo.GetByStudentAsync(studentId, courseId, page, limit);
         
@@ -59,31 +61,34 @@ public class AttendanceController : ControllerBase
     // ─── DOCTOR ENDPOINTS ──────────────────────────────────────────────────────
 
     [HttpPatch("{id}/override")]
-    [AuthorizeRoles("Doctor", "Admin")]
+    [AuthorizeRoles("Doctor", "TeachingAssistant", "Admin")]
     public async Task<IActionResult> OverrideAttendance(Guid id, [FromBody] OverrideAttendanceRequest request)
     {
-        var doctorId = HttpContext.GetCurrentUserId();
-        await _attendanceService.OverrideAttendanceAsync(doctorId, id, request);
+        var actorId = HttpContext.GetCurrentUserId();
+        var actorRole = User.FindFirstValue(ClaimTypes.Role) ?? "";
+        await _attendanceService.OverrideAttendanceAsync(actorId, id, request, actorRole);
         return Ok(new { data = (object?)null });
     }
 
     [HttpPost("sessions/{sessionId}/attendance/manual")]
-    [AuthorizeRoles("Doctor", "Admin")]
+    [AuthorizeRoles("Doctor", "TeachingAssistant", "Admin")]
     public async Task<IActionResult> ManualAddAttendance(Guid sessionId, [FromBody] ManualAttendanceRequest request)
     {
-        var doctorId = HttpContext.GetCurrentUserId();
-        await _attendanceService.ManualAddAttendanceAsync(doctorId, sessionId, request);
+        var actorId = HttpContext.GetCurrentUserId();
+        var actorRole = User.FindFirstValue(ClaimTypes.Role) ?? "";
+        await _attendanceService.ManualAddAttendanceAsync(actorId, sessionId, request, actorRole);
         return Ok(new { data = (object?)null });
     }
 
-    // ─── ADMIN ENDPOINTS ───────────────────────────────────────────────────────
+    // ─── MANUAL TOGGLE (ADMIN / DOCTOR / ASSIGNED TA FOR OWN SESSIONS) ────────
 
     [HttpPost("toggle")]
-    [AuthorizeRoles("Admin")]
+    [AuthorizeRoles("Admin", "Doctor", "TeachingAssistant")]
     public async Task<IActionResult> AdminToggleAttendance([FromBody] AdminToggleAttendanceRequest request)
     {
-        var adminId = HttpContext.GetCurrentUserId();
-        await _attendanceService.AdminToggleAttendanceAsync(adminId, request);
+        var actorId = HttpContext.GetCurrentUserId();
+        var actorRole = User.FindFirstValue(ClaimTypes.Role) ?? "";
+        await _attendanceService.AdminToggleAttendanceAsync(actorId, request, actorRole);
         return Ok(new { success = true, message = "Attendance toggled successfully." });
     }
 }

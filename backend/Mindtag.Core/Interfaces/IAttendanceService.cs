@@ -13,10 +13,10 @@ public interface IAttendanceService
     // Doctor & Admin viewing
     Task<CourseArchiveDTO> GetCourseArchiveAsync(Guid courseId, Guid userId, string role);
 
-    // Admin-only rapid toggle
-    Task AdminToggleAttendanceAsync(Guid adminId, AdminToggleAttendanceRequest request);
+    // Admin, Doctor, and TA (own section sessions) manual attendance toggle
+    Task AdminToggleAttendanceAsync(Guid actorId, AdminToggleAttendanceRequest request, string actorRole = "Admin");
 
-    // Doctor actions
-    Task OverrideAttendanceAsync(Guid doctorId, Guid recordId, OverrideAttendanceRequest request);
-    Task ManualAddAttendanceAsync(Guid doctorId, Guid sessionId, ManualAttendanceRequest request);
+    // Doctor / TA / Admin actions
+    Task OverrideAttendanceAsync(Guid actorId, Guid recordId, OverrideAttendanceRequest request, string actorRole = "Doctor");
+    Task ManualAddAttendanceAsync(Guid actorId, Guid sessionId, ManualAttendanceRequest request, string actorRole = "Doctor");
 }

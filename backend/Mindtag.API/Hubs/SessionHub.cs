@@ -11,7 +11,7 @@ namespace Mindtag.API.Hubs;
 /// Real-time WebSocket hub for active sessions (Doctor Dashboard).
 /// Allows the backend to push QR updates and newly scanned attendances to the frontend.
 /// </summary>
-[AuthorizeRoles("Doctor")]
+[AuthorizeRoles("Doctor", "TeachingAssistant")]
 public sealed class SessionHub : Hub
 {
     private readonly ISessionRepository _sessionRepo;
@@ -36,8 +36,13 @@ public sealed class SessionHub : Hub
         }
 
         var doctorId = Guid.Parse(Context.User!.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+        var role = Context.User!.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "";
 
-        if (session.Course.DoctorId != doctorId)
+        // Strict isolation: TAs can only join their own section sessions; Doctors can join their own or their course's sessions
+        var isAuthorizedHost = role == "TeachingAssistant"
+            ? session.DoctorId == doctorId
+            : (session.Course.DoctorId == doctorId || session.DoctorId == doctorId);
+        if (!isAuthorizedHost)
         {
             throw new HubException("Unauthorized: You do not own this session.");
         }
@@ -58,12 +63,16 @@ public sealed class SessionHub : Hub
     {
         var session = await _sessionRepo.GetByIdAsync(sessionId);
         var doctorId = Guid.Parse(Context.User!.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)!.Value);
+        var role = Context.User!.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "";
 
-        if (session is null || session.Course.DoctorId != doctorId)
+        var isAuthorizedHost = session is not null && (role == "TeachingAssistant"
+            ? session.DoctorId == doctorId
+            : (session.Course.DoctorId == doctorId || session.DoctorId == doctorId));
+        if (!isAuthorizedHost)
         {
             throw new HubException("Unauthorized: You do not own this session.");
         }
 
-        await _sessionService.EndSessionAsync(doctorId, sessionId);
+        await _sessionService.EndSessionAsync(doctorId, sessionId, role);
     }
 }

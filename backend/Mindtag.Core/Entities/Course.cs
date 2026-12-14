@@ -63,4 +63,10 @@ public sealed class Course
 
     /// <summary>Course announcements.</summary>
     public ICollection<Announcement> Announcements { get; set; } = new List<Announcement>();
+
+    /// <summary>Course folders (Lectures, Labs, Sections, etc.).</summary>
+    public ICollection<CourseFolder> Folders { get; set; } = new List<CourseFolder>();
+
+    /// <summary>Assigned teaching assistants / additional teaching staff.</summary>
+    public ICollection<CourseStaff> StaffMembers { get; set; } = new List<CourseStaff>();
 }

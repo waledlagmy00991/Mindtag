@@ -23,7 +23,10 @@ public sealed record ArchiveStudentDTO(
 public sealed record ArchiveSessionDTO(
     Guid Id,
     DateTime StartedAt,
-    DateTime? EndedAt
+    DateTime? EndedAt,
+    string SessionType = "Lecture",
+    string HostName = "",
+    Guid? HostUserId = null
 );
 
 public sealed record ArchiveRecordDTO(

@@ -1,14 +1,15 @@
-import React from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, Animated, ActivityIndicator } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RootStackParamList } from '../../App'; // Assuming this exists
-import { COLORS, FONTS } from '../theme/theme';
-import { BookOpen, MapPin, Search, Filter, Home, Calendar, Bell, User, Clock, QrCode, Shield, ArrowLeft, AlertTriangle, Loader2 } from 'lucide-react-native';
+import { RootStackParamList } from '../../App';
+import { Shield, ArrowLeft, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react-native';
 import { Camera, CameraView } from 'expo-camera';
 import * as Location from 'expo-location';
 import { attendanceApi } from '../api/attendanceApi';
-import { useEffect, useState } from 'react';
+import { usePreferences } from '../context/PreferencesContext';
 
 type ScanQRScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'ScanQR'>;
 
@@ -16,567 +17,370 @@ interface Props {
   navigation: ScanQRScreenNavigationProp;
 }
 
+const PERMANENT_LOCK_ERRORS = new Set(['ALREADY_CHECKED_IN', 'NOT_ENROLLED', 'SESSION_NOT_ACTIVE', 'ATTENDANCE_WINDOW_CLOSED']);
+
 export default function ScanQRScreen({ navigation }: Props) {
+  const { colors, fonts, t, isRtl } = usePreferences();
+
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [scanned, setScanned] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [location, setLocation] = useState<Location.LocationObject | null>(null);
+  const [successRecord, setSuccessRecord] = useState<any | null>(null);
   const [errorState, setErrorState] = useState<string | null>(null);
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [sessionInfo, setSessionInfo] = useState<{ professor: string; course: string; room: string } | null>(null);
+  const scanningRef = useRef(false);
+  const latestLocationRef = useRef<Location.LocationObject | null>(null);
 
   useEffect(() => {
-    const getPermissions = async () => {
+    let locationSub: Location.LocationSubscription | null = null;
+    let active = true;
+
+    const initScannerAndGps = async () => {
       const { status: cameraStatus } = await Camera.requestCameraPermissionsAsync();
       const { status: locationStatus } = await Location.requestForegroundPermissionsAsync();
-      setHasPermission(cameraStatus === 'granted' && locationStatus === 'granted');
+      const granted = cameraStatus === 'granted' && locationStatus === 'granted';
+      if (!active) return;
+      setHasPermission(granted);
+
+      if (granted) {
+        try {
+          const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 30_000 });
+          if (active && lastKnown) latestLocationRef.current = lastKnown;
+        } catch {
+          // Fallback to live watch/current position below
+        }
+
+        try {
+          locationSub = await Location.watchPositionAsync(
+            { accuracy: Location.Accuracy.High, timeInterval: 2500, distanceInterval: 3 },
+            (pos) => {
+              if (active) latestLocationRef.current = pos;
+            }
+          );
+        } catch {
+          // Will fall back to getCurrentPositionAsync on scan
+        }
+      }
     };
-    getPermissions();
+
+    initScannerAndGps();
+
+    return () => {
+      active = false;
+      locationSub?.remove();
+    };
   }, []);
 
-  const handleBarCodeScanned = async ({ type, data }: { type: string, data: string }) => {
-    if (scanned || loading) return;
+  const handleBarCodeScanned = async ({ data }: { type: string; data: string }) => {
+    if (scanningRef.current || scanned || loading || successRecord) return;
+    scanningRef.current = true;
     setScanned(true);
     setLoading(true);
+    setErrorState(null);
+    setErrorDetail(null);
 
     try {
-      // 1. Parse QR Data
-      let qrPayload;
+      let qrPayload: any;
       try {
-        console.log('Raw QR Data:', data);
         qrPayload = JSON.parse(data);
-        
-        // Handle potential double-stringification (just in case web-doctor was slow to update)
         if (typeof qrPayload === 'string') {
-          console.log('Double-stringified QR detected, parsing again...');
           qrPayload = JSON.parse(qrPayload);
         }
-
-        if (qrPayload && qrPayload.professorName) {
-           setSessionInfo({
-             professor: qrPayload.professorName,
-             course: qrPayload.courseCode,
-             room: qrPayload.room
-           });
+        if (qrPayload?.professorName) {
+          setSessionInfo({
+            professor: qrPayload.professorName,
+            course: qrPayload.courseCode,
+            room: qrPayload.room || '--',
+          });
         }
-      } catch (e) {
-        console.error('QR Parse Error:', e);
+      } catch {
         throw { response: { data: { error: { code: 'QR_INVALID' } } } };
       }
 
-      // 2. Get Location
-      const loc = await Location.getCurrentPositionAsync({});
-      setLocation(loc);
+      const cached = latestLocationRef.current;
+      const cachedAcc = cached?.coords?.accuracy ?? 9999;
+      const isCachedFreshAndAccurate = cached && Date.now() - cached.timestamp < 25_000 && cachedAcc <= 120;
+      let loc: Location.LocationObject;
+      if (isCachedFreshAndAccurate) {
+        loc = cached;
+      } else {
+        try {
+          loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        } catch {
+          loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        }
+        latestLocationRef.current = loc;
+      }
 
-      // 3. Scan Attendance
-      console.log('Sending Attendance Scan Request...', {
-        sessionId: qrPayload.sessionId,
-        lat: loc.coords.latitude,
-        lng: loc.coords.longitude
-      });
-      
       const response = await attendanceApi.scanAttendance({
-        qrToken: data,
-        sessionId: qrPayload.sessionId || '', 
+        qrToken: typeof data === 'string' ? data : JSON.stringify(qrPayload),
+        sessionId: qrPayload.sessionId || '',
         studentLat: loc.coords.latitude,
         studentLng: loc.coords.longitude,
-        accuracy: loc.coords.accuracy ?? 999,
+        accuracy: loc.coords.accuracy ?? 25,
         isMockLocation: (loc as any).mocked ?? false,
       });
 
-      // 4. Success -> Navigate to success or show overlay
-      setErrorState('ALREADY_CHECK_IN'); // Using this for success feedback in this UI state
-      setTimeout(() => navigation.goBack(), 2000);
+      setSuccessRecord(response?.data || { status: 'Present', scannedAt: new Date().toISOString() });
     } catch (err: any) {
-      console.error('Scan Error Object:', JSON.stringify(err, null, 2));
       const errorCode = err.response?.data?.error?.code || 'GENERIC_ERROR';
+      const serverMsg = err.response?.data?.error?.message || null;
       setErrorState(errorCode);
-      
-      // Allow re-scanning after 3s if it wasn't a permanent error
-      if (errorCode === 'INVALID_CODE' || errorCode === 'EXPIRED_SESSION') {
-        setTimeout(() => setScanned(false), 3000);
-      }
+      setErrorDetail(serverMsg);
     } finally {
       setLoading(false);
     }
   };
 
-  const renderErrorOverlay = () => {
+  const handleRetry = () => {
+    scanningRef.current = false;
+    setErrorState(null);
+    setErrorDetail(null);
+    setScanned(false);
+  };
+
+  const renderResultOverlay = () => {
+    if (successRecord) {
+      return (
+        <View style={styles.overlayBackdrop}>
+          <View style={[styles.overlayCard, { backgroundColor: colors.surface, borderColor: colors.success }]}>
+            <CheckCircle2 color={colors.success} size={52} style={{ marginBottom: 14 }} />
+            <Text style={[styles.overlayTitle, { color: colors.success, fontFamily: fonts.black }]}>
+              {t.scan.successTitle}
+            </Text>
+            <Text style={[styles.overlaySub, { color: colors.textMuted, fontFamily: fonts.regular }]}>
+              {t.scan.successSub}
+            </Text>
+            {sessionInfo && (
+              <View style={[styles.summaryBox, { backgroundColor: colors.inputBg }]}>
+                <Text style={{ color: colors.textDefault, fontFamily: fonts.bold, fontSize: 14 }}>
+                  {sessionInfo.course} • {successRecord.status || 'Present'}
+                </Text>
+                <Text style={{ color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12, marginTop: 2 }}>
+                  {new Date(successRecord.scannedAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </Text>
+              </View>
+            )}
+            <TouchableOpacity
+              style={[styles.primaryActionBtn, { backgroundColor: colors.success }]}
+              onPress={() => navigation.goBack()}
+            >
+              <Text style={{ color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 14 }}>{t.scan.doneBtn}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      );
+    }
+
     if (!errorState) return null;
 
-    const errorContent: Record<string, { title: string; sub: string; color: string }> = {
-      OUT_OF_RANGE: { title: 'Out of Range', sub: 'You must be physically present in the lecture hall.', color: '#EF4444' },
-      NOT_ENROLLED: { title: 'Not Enrolled', sub: 'You are not registered for this specific course.', color: '#F59E0B' },
-      ALREADY_CHECK_IN: { title: 'Already Logged', sub: 'Your attendance for this session is already recorded.', color: COLORS.primary },
-      INVALID_CODE: { title: 'Invalid Code', sub: 'The QR code is not recognized by Mindtag.', color: '#EF4444' },
-      EXPIRED_SESSION: { title: 'Session Expired', sub: 'This QR code is no longer valid.', color: '#94A3B8' },
-      DEVICE_MISMATCH: { title: 'Security Alert', sub: 'Device ID does not match registered account.', color: '#EF4444' },
-      NO_PERMISSION: { title: 'Access Denied', sub: 'Account lacks permission for this action.', color: '#EF4444' },
-      SESSION_NOT_FOUND: { title: 'Session Ended', sub: 'This attendance session is no longer active.', color: '#EF4444' },
-      SESSION_NOT_ACTIVE: { title: 'Inactive Session', sub: 'The professor has stopped attendance collection.', color: '#F59E0B' },
-      QR_INVALID: { title: 'Invalid Scan', sub: 'This QR code is not recognized by Mindtag.', color: '#EF4444' },
-      QR_EXPIRED: { title: 'QR Expired', sub: 'This specific flash has expired. Wait for the next one.', color: '#94A3B8' },
-      QR_ALREADY_USED: { title: 'Security Warning', sub: 'This QR code flash was already used by another student.', color: '#EF4444' },
-      ALREADY_CHECKED_IN: { title: 'Attendance Logged', sub: 'Your attendance for this session is already recorded.', color: COLORS.primary },
-      ATTENDANCE_WINDOW_CLOSED: { title: 'Window Closed', sub: 'Attendance is only allowed within the first 30 mins.', color: '#EF4444' },
-      OFFLINE: { title: 'Offline Mode', sub: 'Attendance will be synced once connected.', color: '#6366F1' },
-      GENERIC_ERROR: { title: 'System Error', sub: 'An unexpected issue occurred. Try again.', color: '#EF4444' },
-    };
-
-    const current = errorContent[errorState] || errorContent.GENERIC_ERROR;
+    const dict = t.scan.errors as Record<string, { title: string; sub: string }>;
+    const current = dict[errorState] || dict.GENERIC_ERROR;
+    const isPermanent = PERMANENT_LOCK_ERRORS.has(errorState);
+    const accentColor = errorState === 'ALREADY_CHECKED_IN' ? colors.primary : errorState === 'QR_EXPIRED' ? colors.warning : colors.danger;
 
     return (
-      <TouchableOpacity 
-        style={styles.errorOverlay} 
-        activeOpacity={1} 
-        onPress={() => setErrorState(null)}
-      >
-        <View style={[styles.errorCard, { borderColor: current.color }]}>
-          <AlertTriangle color={current.color} size={40} style={{ marginBottom: 16 }} />
-          <Text style={[styles.errorTitle, { color: current.color }]}>{current.title}</Text>
-          <Text style={styles.errorSubText}>{current.sub}</Text>
-          <TouchableOpacity 
-            style={[styles.closeErrorBtn, { backgroundColor: current.color }]} 
-            onPress={() => setErrorState(null)}
-          >
-            <Text style={styles.closeErrorText}>DISMISS</Text>
-          </TouchableOpacity>
+      <View style={styles.overlayBackdrop}>
+        <View style={[styles.overlayCard, { backgroundColor: colors.surface, borderColor: accentColor }]}>
+          <AlertTriangle color={accentColor} size={44} style={{ marginBottom: 14 }} />
+          <Text style={[styles.overlayTitle, { color: accentColor, fontFamily: fonts.black }]}>
+            {current.title}
+          </Text>
+          <Text style={[styles.overlaySub, { color: colors.textMuted, fontFamily: fonts.regular }]}>
+            {errorDetail || current.sub}
+          </Text>
+          {isPermanent ? (
+            <TouchableOpacity
+              style={[styles.primaryActionBtn, { backgroundColor: accentColor }]}
+              onPress={() => navigation.goBack()}
+            >
+              <Text style={{ color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 14 }}>{t.scan.doneBtn}</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={[styles.primaryActionBtn, { backgroundColor: accentColor, flexDirection: 'row', gap: 8 }]}
+              onPress={handleRetry}
+            >
+              <RefreshCw size={16} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 14 }}>{t.scan.retryBtn}</Text>
+            </TouchableOpacity>
+          )}
         </View>
-      </TouchableOpacity>
+      </View>
     );
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.backgroundContainer}>
-        {/* Glow Effects */}
-        <View style={[styles.glowOrb, styles.glowOrbTop]} />
-        <View style={[styles.glowOrb, styles.glowOrbCenter]} />
-      </View>
-
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-            <ArrowLeft color={COLORS.surface} size={24} />
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.header, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+        <View style={[styles.headerLeft, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+          <TouchableOpacity onPress={() => navigation.goBack()} style={[styles.backButton, { backgroundColor: colors.surface }]}>
+            <ArrowLeft color={colors.textDefault} size={22} style={isRtl ? { transform: [{ rotate: '180deg' }] } : undefined} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Scan QR</Text>
+          <Text style={[styles.headerTitle, { color: colors.textDefault, fontFamily: fonts.extraBold }]}>
+            {t.scan.title}
+          </Text>
         </View>
-        <Shield color={COLORS.purple} size={24} />
+        <Shield color={colors.primary} size={22} />
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
-        {/* Secure Session Pill */}
         <View style={styles.securePillContainer}>
-          <View style={styles.securePill}>
-            <View style={styles.secureDot} />
-            <Text style={styles.secureText}>SECURE SESSION</Text>
+          <View style={[styles.securePill, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={[styles.secureDot, { backgroundColor: colors.success }]} />
+            <Text style={[styles.secureText, { color: colors.primary, fontFamily: fonts.bold }]}>
+              {t.scan.secureSession}
+            </Text>
           </View>
         </View>
 
-        {/* Titles */}
         <View style={styles.titleContainer}>
-          <Text style={styles.titleRegular}>Scan QR for </Text>
-          <Text style={styles.titleHighlight}>{sessionInfo?.course || 'Current Lecture'}</Text>
-          <Text style={styles.subtitle}>Align the code within the frame to log attendance</Text>
+          <Text style={[styles.titleRegular, { color: colors.textDefault, fontFamily: fonts.bold }]}>
+            {t.scan.scanFor} <Text style={{ color: colors.primary }}>{sessionInfo?.course || t.scan.currentLecture}</Text>
+          </Text>
+          <Text style={[styles.subtitle, { color: colors.textMuted, fontFamily: fonts.regular }]}>
+            {t.scan.alignHint}
+          </Text>
         </View>
 
         {/* QR Frame */}
         <View style={styles.qrFrameContainer}>
           <View style={styles.qrFrame}>
-            {/* Corners */}
-            <View style={[styles.corner, styles.topLeftCorner]} />
-            <View style={[styles.corner, styles.topRightCorner]} />
-            <View style={[styles.corner, styles.bottomLeftCorner]} />
-            <View style={[styles.corner, styles.bottomRightCorner]} />
-            
-            {/* Center Camera Overlay */}
-            <View style={styles.cameraPlaceholder}>
+            <View style={[styles.corner, styles.topLeftCorner, { borderColor: colors.primary }]} />
+            <View style={[styles.corner, styles.topRightCorner, { borderColor: colors.primary }]} />
+            <View style={[styles.corner, styles.bottomLeftCorner, { borderColor: colors.primary }]} />
+            <View style={[styles.corner, styles.bottomRightCorner, { borderColor: colors.primary }]} />
+
+            <View style={[styles.cameraBox, { backgroundColor: colors.surface }]}>
               {hasPermission === null ? (
-                <ActivityIndicator color={COLORS.primary} size="large" />
+                <ActivityIndicator color={colors.primary} size="large" />
               ) : hasPermission === false ? (
-                <Text style={{ color: '#EF4444', textAlign: 'center', padding: 20 }}>No access to camera or location</Text>
+                <Text style={{ color: colors.danger, textAlign: 'center', padding: 20, fontFamily: fonts.medium }}>
+                  {t.scan.noPermission}
+                </Text>
               ) : (
                 <CameraView
                   style={StyleSheet.absoluteFill}
                   onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
-                  barcodeScannerSettings={{
-                    barcodeTypes: ['qr'],
-                  }}
+                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
                 />
               )}
-              
+
               {loading && (
-                <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center' }]}>
-                  <Loader2 color={COLORS.primary} size={48} />
-                  <Text style={{ color: '#FFF', marginTop: 12, fontFamily: FONTS.bold }}>Validating Presence...</Text>
+                <View style={[StyleSheet.absoluteFill, styles.loadingOverlay]}>
+                  <ActivityIndicator color={colors.primary} size="large" />
+                  <Text style={{ color: '#FFF', marginTop: 12, fontFamily: fonts.bold }}>{t.scan.validating}</Text>
                 </View>
               )}
 
-              {/* Scan Laser Line */}
-              {!loading && !scanned && <View style={styles.laserLine} />}
+              {!loading && !scanned && <View style={[styles.laserLine, { backgroundColor: colors.primary }]} />}
             </View>
           </View>
         </View>
 
-        {/* Bottom Info Card */}
-        <TouchableOpacity style={styles.infoCard} onPress={() => setErrorState('OUT_OF_RANGE')}>
-          <View style={styles.infoCardLeft}>
-            <View style={styles.iconBox}>
-              <User color={COLORS.purple} size={22} />
-            </View>
-            <View>
-              <Text style={styles.infoLabel}>CURRENT PROFESSOR</Text>
-              <Text style={styles.infoValue}>{sessionInfo?.professor || 'Discovering...'}</Text>
-            </View>
+        {/* Session Info Card (clean, no fake error trigger) */}
+        <View style={[styles.infoCard, { backgroundColor: colors.surface, borderColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+          <View>
+            <Text style={{ color: colors.textMuted, fontSize: 10, fontFamily: fonts.bold }}>{t.scan.professor}</Text>
+            <Text style={{ color: colors.textDefault, fontSize: 15, fontFamily: fonts.bold, marginTop: 2 }}>
+              {sessionInfo?.professor || '--'}
+            </Text>
           </View>
-          <View style={styles.infoCardRight}>
-            <Text style={styles.infoLabelRight}>ROOM</Text>
-            <Text style={styles.infoValueRight}>{sessionInfo?.room || '--'}</Text>
+          <View style={{ alignItems: isRtl ? 'flex-start' : 'flex-end' }}>
+            <Text style={{ color: colors.textMuted, fontSize: 10, fontFamily: fonts.bold }}>{t.scan.room}</Text>
+            <Text style={{ color: colors.primary, fontSize: 15, fontFamily: fonts.bold, marginTop: 2 }}>
+              {sessionInfo?.room || '--'}
+            </Text>
           </View>
-        </TouchableOpacity>
-
+        </View>
       </ScrollView>
 
-      {renderErrorOverlay()}
-
-      {/* Bottom Tab Bar (Dummy for now until React Navigation setup) */}
-      <View style={styles.tabBar}>
-        <TouchableOpacity style={styles.tabItemActive} onPress={() => navigation.navigate('Home')}>
-          <Home color="#0F172A" size={20} />
-          <Text style={styles.tabTextActive}>Home</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.tabItem} onPress={() => navigation.navigate('Schedule')}>
-          <Calendar color="#94A3B8" size={20} />
-          <Text style={styles.tabText}>Schedule</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.tabItem} onPress={() => navigation.navigate('Notifications')}>
-          <Bell color="#94A3B8" size={20} />
-          <Text style={styles.tabText}>Alerts</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.tabItem} onPress={() => navigation.navigate('Profile')}>
-          <User color="#94A3B8" size={20} />
-          <Text style={styles.tabText}>Profile</Text>
-        </TouchableOpacity>
-      </View>
+      {renderResultOverlay()}
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  backgroundContainer: {
-    ...StyleSheet.absoluteFillObject,
-    overflow: 'hidden',
-  },
-  glowOrb: {
-    position: 'absolute',
-    borderRadius: 9999,
-  },
-  glowOrbTop: {
-    width: 400,
-    height: 400,
-    left: -100,
-    top: -50,
-    backgroundColor: 'rgba(30, 27, 75, 0.4)',
-  },
-  glowOrbCenter: {
-    width: 300,
-    height: 300,
-    left: '10%',
-    top: 300,
-    backgroundColor: 'rgba(93, 230, 255, 0.05)',
-  },
+  container: { flex: 1 },
   header: {
-    flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingTop: 16,
+    paddingHorizontal: 20,
+    paddingTop: 14,
     paddingBottom: 8,
-    zIndex: 10,
   },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
+  headerLeft: { alignItems: 'center', gap: 12 },
   backButton: {
     width: 40,
     height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderRadius: 14,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  headerTitle: {
-    color: '#FFFFFF',
-    fontSize: 20,
-    fontFamily: FONTS.extraBold,
-  },
-  scrollContent: {
-    paddingHorizontal: 24,
-    paddingTop: 24,
-    paddingBottom: 100,
-  },
-  securePillContainer: {
-    alignItems: 'center',
-    marginBottom: 40,
-  },
+  headerTitle: { fontSize: 20 },
+  scrollContent: { paddingHorizontal: 24, paddingTop: 20, paddingBottom: 60 },
+  securePillContainer: { alignItems: 'center', marginBottom: 24 },
   securePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(45, 52, 73, 0.4)',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(71, 70, 79, 0.2)',
     gap: 8,
   },
-  secureDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.primary,
-  },
-  secureText: {
-    color: COLORS.primary,
-    fontSize: 10,
-    fontFamily: FONTS.bold,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-  },
-  titleContainer: {
-    alignItems: 'center',
-    marginBottom: 48,
-  },
-  titleRegular: {
-    color: '#DAE2FD',
-    fontSize: 24,
-    fontFamily: FONTS.bold,
-    textAlign: 'center',
-  },
-  titleHighlight: {
-    color: COLORS.purple,
-    fontSize: 24,
-    fontFamily: FONTS.bold,
-    textAlign: 'center',
-    marginTop: 4,
-  },
-  subtitle: {
-    color: COLORS.textMuted,
-    fontSize: 14,
-    fontFamily: FONTS.regular,
-    textAlign: 'center',
-    marginTop: 16,
-  },
-  qrFrameContainer: {
-    alignItems: 'center',
-    marginBottom: 48,
-  },
-  qrFrame: {
-    width: 256,
-    height: 256,
-    position: 'relative',
-  },
-  corner: {
-    position: 'absolute',
-    width: 40,
-    height: 40,
-    borderColor: COLORS.primary,
-  },
-  topLeftCorner: {
-    top: 0,
-    left: 0,
-    borderTopWidth: 4,
-    borderLeftWidth: 4,
-    borderTopLeftRadius: 16,
-  },
-  topRightCorner: {
-    top: 0,
-    right: 0,
-    borderTopWidth: 4,
-    borderRightWidth: 4,
-    borderTopRightRadius: 16,
-  },
-  bottomLeftCorner: {
-    bottom: 0,
-    left: 0,
-    borderBottomWidth: 4,
-    borderLeftWidth: 4,
-    borderBottomLeftRadius: 16,
-  },
-  bottomRightCorner: {
-    bottom: 0,
-    right: 0,
-    borderBottomWidth: 4,
-    borderRightWidth: 4,
-    borderBottomRightRadius: 16,
-  },
-  cameraPlaceholder: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    position: 'relative',
-    margin: 8,
-  },
-  cameraIconContainer: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: 'rgba(93, 230, 255, 0.05)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  laserLine: {
-    position: 'absolute',
-    top: '30%',
-    width: '100%',
-    height: 2,
-    backgroundColor: COLORS.primary,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 10,
-    elevation: 5,
-  },
+  secureDot: { width: 8, height: 8, borderRadius: 4 },
+  secureText: { fontSize: 11, letterSpacing: 0.6 },
+  titleContainer: { alignItems: 'center', marginBottom: 28 },
+  titleRegular: { fontSize: 22, textAlign: 'center' },
+  subtitle: { fontSize: 13, textAlign: 'center', marginTop: 8, lineHeight: 20 },
+  qrFrameContainer: { alignItems: 'center', marginBottom: 32 },
+  qrFrame: { width: 270, height: 270, position: 'relative' },
+  corner: { position: 'absolute', width: 40, height: 40 },
+  topLeftCorner: { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 16 },
+  topRightCorner: { top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 16 },
+  bottomLeftCorner: { bottom: 0, left: 0, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 16 },
+  bottomRightCorner: { bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: 16 },
+  cameraBox: { flex: 1, margin: 10, borderRadius: 16, overflow: 'hidden', justifyContent: 'center', alignItems: 'center' },
+  loadingOverlay: { backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', alignItems: 'center' },
+  laserLine: { position: 'absolute', top: '45%', width: '100%', height: 2 },
   infoCard: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(19, 27, 46, 0.4)',
     borderWidth: 1,
-    borderColor: 'rgba(71, 70, 79, 0.1)',
-    borderRadius: 16,
-    padding: 20,
-    marginTop: 20,
+    borderRadius: 18,
+    padding: 18,
   },
-  infoCardLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-  },
-  iconBox: {
-    width: 48,
-    height: 48,
-    backgroundColor: '#1E1B4B',
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  infoLabel: {
-    color: '#C8C5D0',
-    fontSize: 10,
-    fontFamily: FONTS.bold,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginBottom: 4,
-  },
-  infoValue: {
-    color: '#DAE2FD',
-    fontSize: 14,
-    fontFamily: FONTS.bold,
-  },
-  infoCardRight: {
-    alignItems: 'flex-end',
-  },
-  infoLabelRight: {
-    color: '#C8C5D0',
-    fontSize: 10,
-    fontFamily: FONTS.bold,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginBottom: 4,
-  },
-  infoValueRight: {
-    color: COLORS.primary,
-    fontSize: 14,
-    fontFamily: FONTS.bold,
-  },
-  tabBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(23, 31, 51, 0.85)',
-    flexDirection: 'row',
-    paddingHorizontal: 24,
-    paddingTop: 12,
-    paddingBottom: 32, // Safe area padding manually added
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  tabItem: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-  },
-  tabItemActive: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.primary, // using simple primary as fallback for gradient
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 16,
-  },
-  tabText: {
-    color: '#94A3B8',
-    fontSize: 10,
-    fontFamily: FONTS.bold,
-    textTransform: 'uppercase',
-    marginTop: 4,
-  },
-  tabTextActive: {
-    color: '#0F172A',
-    fontSize: 10,
-    fontFamily: FONTS.bold,
-    textTransform: 'uppercase',
-    marginTop: 4,
-  },
-  errorOverlay: {
+  overlayBackdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(11, 19, 38, 0.9)',
+    backgroundColor: 'rgba(0,0,0,0.8)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 32,
+    padding: 24,
     zIndex: 100,
   },
-  errorCard: {
+  overlayCard: {
     width: '100%',
-    backgroundColor: '#1E2336',
-    borderRadius: 32,
-    padding: 32,
+    borderRadius: 26,
+    padding: 28,
     alignItems: 'center',
-    borderWidth: 1,
+    borderWidth: 1.5,
   },
-  errorTitle: {
-    fontSize: 24,
-    fontFamily: FONTS.black,
-    marginBottom: 8,
+  overlayTitle: { fontSize: 22, textAlign: 'center', marginBottom: 8 },
+  overlaySub: { fontSize: 14, textAlign: 'center', lineHeight: 21, marginBottom: 20 },
+  summaryBox: {
+    width: '100%',
+    borderRadius: 14,
+    padding: 14,
+    alignItems: 'center',
+    marginBottom: 20,
   },
-  errorSubText: {
-    color: '#94A3B8',
-    fontSize: 14,
-    fontFamily: FONTS.regular,
-    textAlign: 'center',
-    lineHeight: 22,
-    marginBottom: 32,
-  },
-  closeErrorBtn: {
+  primaryActionBtn: {
     paddingVertical: 14,
-    paddingHorizontal: 32,
-    borderRadius: 16,
-  },
-  closeErrorText: {
-    color: '#0F172A',
-    fontFamily: FONTS.black,
-    fontSize: 14,
+    paddingHorizontal: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

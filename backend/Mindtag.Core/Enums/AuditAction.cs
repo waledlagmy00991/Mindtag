@@ -50,6 +50,9 @@ public enum AuditAction
     /// <summary>Session was auto-ended by the Hangfire background job.</summary>
     SessionAutoEnded,
 
+    /// <summary>Attempt to start a QR session outside scheduled day/time window was blocked.</summary>
+    SessionStartBlockedOutsideSchedule,
+
     // ─── Admin ─────────────────────────────────────────────
     /// <summary>Admin deactivated a user account.</summary>
     UserDeactivated,
@@ -70,10 +73,55 @@ public enum AuditAction
     /// <summary>Admin performed a write action on a user.</summary>
     AdminActionOnUser,
 
+    // ─── Announcements ─────────────────────────────────────
+    /// <summary>Staff or admin published an official announcement/post.</summary>
+    AnnouncementCreated,
+
+    /// <summary>Staff or admin updated an announcement/post.</summary>
+    AnnouncementUpdated,
+
+    /// <summary>Staff or admin deleted an announcement/post.</summary>
+    AnnouncementDeleted,
+
+    /// <summary>Staff or admin pinned/reordered an announcement/post.</summary>
+    AnnouncementPinned,
+
     // ─── Security ──────────────────────────────────────────
     /// <summary>Suspicious activity detected (speed anomaly, mock GPS).</summary>
     SuspiciousActivity,
 
     /// <summary>User-level rate limit was exceeded.</summary>
-    RateLimitHit
+    RateLimitHit,
+
+    /// <summary>Doctor or admin confirmed and executed an action via the AI Assistant.</summary>
+    AiActionExecuted,
+    /// <summary>Administrator opened the security audit search.</summary>
+    SecurityAuditViewed,
+    RefreshSucceeded,
+    RefreshFailed,
+    RefreshTokenReuse,
+    Logout,
+    UserStatusChanged,
+    AdminUserCreated,
+    AdminUserImported,
+    ForbiddenRequest,
+    AuditExported,
+    AlertAcknowledged,
+    AlertAssigned,
+    AlertResolved,
+    TotpEnabled,
+    TotpDisabled,
+    BackupAction,
+    StepUpVerified,
+    AuditPersistenceFailure,
+    DriveConnectionAction,
+    ApiRequestCompleted,
+    ApiRequestFailed,
+    DeviceIdentityConflict,
+    DeviceCaseReviewed,
+    DeviceResetRequested,
+    DeviceResetReviewed,
+    PasswordResetRequested,
+    PasswordResetCompleted,
+    PasswordResetFailed
 }

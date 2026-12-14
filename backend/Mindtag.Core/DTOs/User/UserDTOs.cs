@@ -8,7 +8,14 @@ public sealed record UpdateProfileRequest(
     string? Department,
     int? Year,
     // Doctor fields
-    string? Title);
+    string? Title,
+    // Academic Hierarchy fields
+    string? FacultyName = null,
+    string? SectionGroup = null,
+    Guid? FacultyId = null,
+    Guid? AcademicYearId = null,
+    Guid? AcademicDepartmentId = null,
+    Guid? StudentGroupId = null);
 
 public sealed record ChangePasswordRequest(
     string CurrentPassword,
@@ -33,5 +40,11 @@ public sealed record UserProfileDTO(
     int? Year,
     
     // Doctor-specific
-    string? Title
+    string? Title,
+
+    // Academic Hierarchy
+    string? FacultyName = null,
+    string? SectionGroup = null,
+    bool IsUniversityAccount = true,
+    string AccountType = "University"
 );

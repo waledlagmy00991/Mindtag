@@ -8,5 +8,5 @@ namespace Mindtag.Core.Interfaces;
 public interface ISessionService
 {
     Task<string> StartSessionAsync(Guid doctorId, StartSessionRequest request);
-    Task EndSessionAsync(Guid doctorId, Guid sessionId);
+    Task EndSessionAsync(Guid actorId, Guid sessionId, string actorRole = "Doctor");
 }

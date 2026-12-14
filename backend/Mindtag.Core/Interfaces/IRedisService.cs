@@ -12,6 +12,9 @@ public interface IRedisService
     /// <summary>Set a string value with an optional TTL.</summary>
     Task SetAsync(string key, string value, TimeSpan? expiry = null);
 
+    /// <summary>Atomically set a key only if it does not already exist (Redis SET NX EX). Returns true if acquired.</summary>
+    Task<bool> SetIfNotExistsAsync(string key, string value, TimeSpan expiry);
+
     /// <summary>Delete a key.</summary>
     Task DeleteAsync(string key);
 

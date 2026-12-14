@@ -1,10 +1,18 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TextInput, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { Box, Eye, EyeOff, ShieldCheck } from 'lucide-react-native';
-import { COLORS, FONTS } from '../theme/theme';
+import {
+  View, Text, StyleSheet, TextInput, TouchableOpacity, ActivityIndicator,
+  Alert, Modal, KeyboardAvoidingView, Platform, ScrollView
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Eye, EyeOff, Moon, Sun, Globe, Server, ArrowRight, ArrowLeft } from 'lucide-react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useDispatch } from 'react-redux';
+import * as SecureStore from 'expo-secure-store';
 import { RootStackParamList } from '../../App';
+import { usePreferences } from '../context/PreferencesContext';
+import { BASE_URL, resetApiBaseUrl, setApiBaseUrl } from '../api/client';
+import { setCredentials } from '../store/authSlice';
+import { authApi } from '../api/authApi';
 
 type LoginScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Login'>;
 
@@ -12,22 +20,39 @@ interface Props {
   navigation: LoginScreenNavigationProp;
 }
 
-import { useDispatch } from 'react-redux';
-import { setCredentials } from '../store/authSlice';
-import { authApi } from '../api/authApi';
-import * as SecureStore from 'expo-secure-store';
-
 export default function LoginScreen({ navigation }: Props) {
+  const insets = useSafeAreaInsets();
   const dispatch = useDispatch();
+  const { colors, fonts, isDark, setThemeMode, language, setLanguage, isRtl } = usePreferences();
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [serverModalOpen, setServerModalOpen] = useState(false);
+  const [serverUrlInput, setServerUrlInput] = useState(BASE_URL);
+
+  const handleSaveServerUrl = async () => {
+    try {
+      const updated = await setApiBaseUrl(serverUrlInput);
+      setServerUrlInput(updated);
+      setServerModalOpen(false);
+      Alert.alert(isRtl ? 'تم الحفظ' : 'Saved', isRtl ? `عنوان السيرفر: ${updated}` : `Server URL set to ${updated}`);
+    } catch (e: any) {
+      Alert.alert(isRtl ? 'خطأ' : 'Error', e?.message || 'Failed to save URL');
+    }
+  };
+
+  const handleResetServerUrl = async () => {
+    const def = await resetApiBaseUrl();
+    setServerUrlInput(def);
+    setServerModalOpen(false);
+  };
 
   const handleLogin = async () => {
-    if (!email || !password) {
-      setError('Please enter both email and password');
+    if (!email.trim() || !password) {
+      setError(isRtl ? 'من فضلك اكتب الإيميل وكلمة السر' : 'Please enter both email and password');
       return;
     }
 
@@ -35,215 +60,393 @@ export default function LoginScreen({ navigation }: Props) {
     setError(null);
 
     try {
-      const response = await authApi.login(email, password);
+      const response = await authApi.login(email.trim(), password);
       const { user, accessToken, refreshToken } = response.data;
 
-      // Persist tokens
       await SecureStore.setItemAsync('accessToken', accessToken);
       await SecureStore.setItemAsync('refreshToken', refreshToken);
-
-      // Update Redux state
       dispatch(setCredentials({ user, accessToken, refreshToken }));
-      
-      // Navigation is handled by RootNavigator in App.tsx
+      if (user.mustChangePassword) {
+        Alert.alert(
+          isRtl ? 'غيّر كلمة السر المؤقتة' : 'Change your temporary password',
+          isRtl
+            ? 'لازم تغيّر كلمة السر قبل استخدام باقي خدمات التطبيق. افتح الملف الشخصي ثم الأمان والخصوصية.'
+            : 'Change your temporary password before using the app. Open Profile, then Security & Privacy.'
+        );
+      }
     } catch (err: any) {
       console.error('Login error details:', err.response?.data || err.message);
-      const message = err.response?.data?.error?.message 
-        || (err.response?.data?.errors ? 'Validation Error: ' + JSON.stringify(err.response.data.errors) : null)
-        || 'Invalid email or password';
+      const message =
+        err.response?.data?.error?.message ||
+        (err.response?.data?.errors ? 'Validation Error: ' + JSON.stringify(err.response.data.errors) : null) ||
+        (isRtl ? 'الإيميل أو كلمة السر غلط' : 'Invalid email or password');
       setError(message);
-      Alert.alert('Login Failed', message);
+      Alert.alert(isRtl ? 'فشل تسجيل الدخول' : 'Login Failed', message);
     } finally {
       setLoading(false);
     }
   };
 
+  const SubmitArrow = isRtl ? ArrowLeft : ArrowRight;
+
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Background gradients */}
-      <View style={styles.blurLeft} />
-      <View style={styles.blurRight} />
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1 }}
+      >
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingTop: Math.max(insets.top, 20), paddingBottom: Math.max(insets.bottom, 24) },
+          ]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Minimal Editorial Top Bar */}
+          <View style={[styles.topBar, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+            <View style={[styles.brandMarkRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+              <View style={[styles.brandBadge, { backgroundColor: colors.primary }]}>
+                <Text style={{ color: colors.buttonText, fontFamily: fonts.black, fontSize: 13 }}>M</Text>
+              </View>
+              <Text style={[styles.brandText, { color: colors.textDefault, fontFamily: fonts.bold }]}>
+                Mindtag
+              </Text>
+            </View>
 
-      <View style={styles.content}>
-        {/* Header Logo */}
-        <View style={styles.logoRow}>
-          <LinearGradient colors={['#C4C1FB', '#5DE6FF']} style={styles.logoIcon}>
-            <Box size={16} color="#0F172A" />
-          </LinearGradient>
-          <Text style={styles.logoText}>Mindtag</Text>
-        </View>
-
-        <View style={styles.headerTextWrap}>
-          <Text style={styles.title}>Begin your intelligent journey.</Text>
-          <Text style={styles.subtitle}>Join the next generation of academic presence.</Text>
-        </View>
-
-        {/* Info Card */}
-        <View style={styles.infoCard}>
-          <ShieldCheck color="#5DE6FF" size={20} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.infoCardTitle}>VERIFIED INSTITUTION</Text>
-            <Text style={styles.infoCardText}>Connecting with University ID</Text>
+            <View style={[styles.utilActions, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+              <TouchableOpacity
+                onPress={() => {
+                  setServerUrlInput(BASE_URL);
+                  setServerModalOpen(true);
+                }}
+                accessibilityLabel="Server URL"
+                style={[styles.utilBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              >
+                <Server size={15} color={colors.textMuted} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setThemeMode(isDark ? 'light' : 'dark')}
+                accessibilityLabel="Toggle theme"
+                style={[styles.utilBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              >
+                {isDark ? <Sun size={15} color={colors.textMuted} /> : <Moon size={15} color={colors.textMuted} />}
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setLanguage(language === 'en' ? 'ar' : 'en')}
+                style={[styles.langBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              >
+                <Globe size={14} color={colors.textMuted} />
+                <Text style={{ color: colors.textDefault, fontFamily: fonts.semiBold, fontSize: 12 }}>
+                  {language === 'en' ? 'مصري' : 'EN'}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
 
-        {/* Input Fields */}
-        <View style={styles.formContainer}>
-          <View style={styles.inputContainer}>
-            <TextInput
-              style={styles.input}
-              placeholder="University Email"
-              placeholderTextColor="#928F9A"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              value={email}
-              onChangeText={setEmail}
-            />
+          {/* Editorial Headline */}
+          <View style={styles.headlineWrap}>
+            <Text style={[styles.title, { color: colors.textDefault, fontFamily: fonts.extraBold, textAlign: isRtl ? 'right' : 'left' }]}>
+              {isRtl ? 'تسجيل الدخول' : 'Sign in'}
+            </Text>
+            <Text style={[styles.subtitle, { color: colors.textMuted, fontFamily: fonts.regular, textAlign: isRtl ? 'right' : 'left' }]}>
+              {isRtl
+                ? 'استخدم إيميلك الجامعي لمتابعة محاضراتك، منشورات الكلية، والحضور.'
+                : 'Use your university account to access courses, feed updates, and QR check-in.'}
+            </Text>
           </View>
-          {error && (!email || !email.includes('.edu')) && (
-            <Text style={styles.errorText}>{error}</Text>
-          )}
 
-          <View style={styles.inputContainer}>
-            <TextInput
-              style={styles.input}
-              placeholder="Password"
-              placeholderTextColor="#928F9A"
-              secureTextEntry={!showPassword}
-              value={password}
-              onChangeText={setPassword}
-            />
-            <TouchableOpacity hitSlop={{top: 10, bottom: 10, left: 10, right: 10}} onPress={() => setShowPassword(!showPassword)}>
-              {showPassword ? <EyeOff color="#928F9A" size={20} /> : <Eye color="#928F9A" size={20} />}
+          {/* Clean Bordered Form */}
+          <View style={styles.formSection}>
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.textDefault, fontFamily: fonts.semiBold, textAlign: isRtl ? 'right' : 'left' }]}>
+                {isRtl ? 'الإيميل الجامعي' : 'University Email'}
+              </Text>
+              <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                <TextInput
+                  style={[styles.input, { color: colors.textDefault, fontFamily: fonts.regular, textAlign: isRtl ? 'right' : 'left' }]}
+                  placeholder="student@university.edu"
+                  placeholderTextColor={colors.textPlaceholder}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  value={email}
+                  onChangeText={v => {
+                    setEmail(v);
+                    if (error) setError(null);
+                  }}
+                />
+              </View>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <View style={{ flexDirection: isRtl ? 'row-reverse' : 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={[styles.fieldLabel, { color: colors.textDefault, fontFamily: fonts.semiBold, textAlign: isRtl ? 'right' : 'left' }]}>
+                  {isRtl ? 'كلمة السر' : 'Password'}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('ForgotPassword', { initialEmail: email.trim() || undefined })}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={{ color: colors.textMuted, fontFamily: fonts.semiBold, fontSize: 12.5 }}>
+                    {isRtl ? 'نسيت كلمة السر؟' : 'Forgot password?'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                <TextInput
+                  style={[styles.input, { color: colors.textDefault, fontFamily: fonts.regular, textAlign: isRtl ? 'right' : 'left' }]}
+                  placeholder={isRtl ? '••••••••' : 'Enter your password'}
+                  placeholderTextColor={colors.textPlaceholder}
+                  secureTextEntry={!showPassword}
+                  value={password}
+                  onChangeText={v => {
+                    setPassword(v);
+                    if (error) setError(null);
+                  }}
+                />
+                <TouchableOpacity
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  onPress={() => setShowPassword(!showPassword)}
+                  style={{ paddingHorizontal: 4 }}
+                >
+                  {showPassword ? <EyeOff color={colors.textMuted} size={18} /> : <Eye color={colors.textMuted} size={18} />}
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {error && (
+              <View style={[styles.errorBanner, { backgroundColor: `${colors.danger}14`, borderColor: `${colors.danger}35` }]}>
+                <Text style={{ color: colors.danger, fontFamily: fonts.medium, fontSize: 13, textAlign: isRtl ? 'right' : 'left' }}>
+                  {error}
+                </Text>
+              </View>
+            )}
+
+            <TouchableOpacity
+              activeOpacity={0.86}
+              onPress={handleLogin}
+              disabled={loading}
+              style={[
+                styles.submitBtn,
+                { backgroundColor: colors.primary, opacity: loading ? 0.65 : 1, flexDirection: isRtl ? 'row-reverse' : 'row' },
+              ]}
+            >
+              {loading ? (
+                <ActivityIndicator color={colors.buttonText} />
+              ) : (
+                <>
+                  <Text style={[styles.submitBtnText, { color: colors.buttonText, fontFamily: fonts.bold }]}>
+                    {isRtl ? 'دخول' : 'Continue'}
+                  </Text>
+                  <SubmitArrow size={17} color={colors.buttonText} />
+                </>
+              )}
+            </TouchableOpacity>
+
+            <Text style={[styles.deviceNote, { color: colors.textPlaceholder, fontFamily: fonts.regular }]}>
+              {isRtl ? 'يتم ربط هذا الجهاز بحسابك الجامعي تلقائياً' : 'Bound to your active university device'}
+            </Text>
+          </View>
+
+          {/* Footer Action */}
+          <View style={styles.footerRow}>
+            <TouchableOpacity
+              onPress={() => navigation.navigate('Registration')}
+              style={[styles.secondaryLinkBtn, { borderColor: colors.border, backgroundColor: colors.surface }]}
+            >
+              <Text style={{ color: colors.textMuted, fontFamily: fonts.medium, fontSize: 13 }}>
+                {isRtl ? 'طالب جديد؟ ' : 'New student? '}
+                <Text style={{ color: colors.textDefault, fontFamily: fonts.bold }}>
+                  {isRtl ? 'إنشاء حساب' : 'Create account'}
+                </Text>
+              </Text>
             </TouchableOpacity>
           </View>
-          {error && !password && (
-            <Text style={styles.errorText}>{error}</Text>
-          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
 
-          <Text style={styles.warningText}>This device can only be linked to one account</Text>
+      {/* Server URL Modal */}
+      <Modal visible={serverModalOpen} transparent animationType="fade" onRequestClose={() => setServerModalOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={{ color: colors.textDefault, fontFamily: fonts.bold, fontSize: 16, textAlign: isRtl ? 'right' : 'left' }}>
+              {isRtl ? 'عنوان السيرفر (Backend API)' : 'Server URL'}
+            </Text>
+            <Text style={{ color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12, textAlign: isRtl ? 'right' : 'left', lineHeight: 18 }}>
+              {isRtl
+                ? 'لو IP الكمبيوتر اتغير على الواي فاي، اكتب العنوان الجديد هنا (مثال: http://192.168.1.9:5000).'
+                : 'Update the local server URL if your PC Wi-Fi IP changes (e.g. http://192.168.1.9:5000).'}
+            </Text>
+            <TextInput
+              value={serverUrlInput}
+              onChangeText={setServerUrlInput}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="http://192.168.1.9:5000"
+              placeholderTextColor={colors.textPlaceholder}
+              style={[styles.modalInput, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.textDefault, fontFamily: fonts.regular }]}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
+              <TouchableOpacity onPress={handleResetServerUrl} style={styles.modalTextBtn}>
+                <Text style={{ color: colors.textMuted, fontFamily: fonts.medium }}>{isRtl ? 'افتراضي' : 'Reset'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setServerModalOpen(false)} style={styles.modalTextBtn}>
+                <Text style={{ color: colors.textMuted, fontFamily: fonts.medium }}>{isRtl ? 'إلغاء' : 'Cancel'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleSaveServerUrl}
+                style={[styles.modalSaveBtn, { backgroundColor: colors.primary }]}
+              >
+                <Text style={{ color: colors.buttonText, fontFamily: fonts.bold }}>{isRtl ? 'حفظ' : 'Save'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
-
-        <TouchableOpacity activeOpacity={0.8} onPress={handleLogin} disabled={loading}>
-          <LinearGradient colors={['#C4C1FB', '#5DE6FF']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.loginBtn, loading && { opacity: 0.7 }]}>
-            {loading ? (
-              <ActivityIndicator color="#0D1117" />
-            ) : (
-              <Text style={styles.loginBtnText}>Log In →</Text>
-            )}
-          </LinearGradient>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.registerLink} onPress={() => navigation.navigate('Registration')}>
-          <Text style={styles.registerText}>Don't have an account? <Text style={{ color: '#5DE6FF' }}>Register</Text></Text>
-        </TouchableOpacity>
-      </View>
-    </SafeAreaView>
+      </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0D1117',
+  container: { flex: 1 },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: 24,
+    justifyContent: 'space-between',
   },
-  blurLeft: {
-    position: 'absolute',
-    width: 200, height: 200, left: -50, top: -50,
-    backgroundColor: 'rgba(30, 27, 75, 0.4)', borderRadius: 100,
+  topBar: {
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 32,
   },
-  blurRight: {
-    position: 'absolute',
-    width: 200, height: 200, right: -50, bottom: -50,
-    backgroundColor: 'rgba(0, 203, 230, 0.1)', borderRadius: 100,
+  brandMarkRow: {
+    alignItems: 'center',
+    gap: 10,
   },
-  content: {
-    flex: 1,
-    padding: 24,
+  brandBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: 'center',
     justifyContent: 'center',
   },
-  logoRow: {
-    flexDirection: 'row',
+  brandText: {
+    fontSize: 17,
+    letterSpacing: -0.3,
+  },
+  utilActions: {
     alignItems: 'center',
     gap: 8,
-    marginBottom: 48,
   },
-  logoIcon: {
-    width: 32, height: 32, borderRadius: 16,
-    alignItems: 'center', justifyContent: 'center',
+  utilBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  logoText: {
-    color: '#F1F5F9', fontSize: 18, fontFamily: FONTS.black,
+  langBtn: {
+    height: 34,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
-  headerTextWrap: {
+  headlineWrap: {
     gap: 8,
-    marginBottom: 32,
+    marginBottom: 28,
   },
   title: {
-    color: '#DAE2FD', fontSize: 32, fontFamily: FONTS.black, lineHeight: 40,
+    fontSize: 30,
+    letterSpacing: -0.6,
   },
   subtitle: {
-    color: '#928F9A', fontSize: 14, fontFamily: FONTS.medium,
+    fontSize: 14,
+    lineHeight: 21,
   },
-  infoCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(93, 230, 255, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(93, 230, 255, 0.2)',
-    padding: 16,
-    borderRadius: 16,
-    gap: 12,
-    marginBottom: 32,
-  },
-  infoCardTitle: {
-    color: '#5DE6FF', fontSize: 10, fontFamily: FONTS.bold, letterSpacing: 1,
-  },
-  infoCardText: {
-    color: '#F1F5F9', fontSize: 12, fontFamily: FONTS.medium, marginTop: 4,
-  },
-  formContainer: {
+  formSection: {
     gap: 16,
-    marginBottom: 32,
   },
-  inputContainer: {
-    flexDirection: 'row',
+  fieldGroup: {
+    gap: 7,
+  },
+  fieldLabel: {
+    fontSize: 13,
+  },
+  inputBox: {
+    height: 50,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
     alignItems: 'center',
-    backgroundColor: '#1E2336',
-    borderRadius: 20,
-    paddingHorizontal: 20,
-    paddingVertical: 18,
   },
   input: {
     flex: 1,
-    color: '#F1F5F9',
-    fontSize: 16,
-    fontFamily: FONTS.regular,
+    fontSize: 15,
+    height: '100%',
   },
-  errorText: {
-    color: '#EF4444',
-    fontSize: 12,
-    fontFamily: FONTS.medium,
-    marginTop: -8,
-    marginLeft: 8,
+  errorBanner: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
-  warningText: {
-    color: '#928F9A', fontSize: 12, fontFamily: FONTS.regular, textAlign: 'center', marginTop: 8,
-  },
-  loginBtn: {
-    paddingVertical: 18,
-    borderRadius: 24,
+  submitBtn: {
+    height: 50,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 24,
+    gap: 8,
+    marginTop: 6,
   },
-  loginBtnText: {
-    color: '#0D1117', fontSize: 16, fontFamily: FONTS.bold,
+  submitBtnText: {
+    fontSize: 15,
   },
-  registerLink: {
+  deviceNote: {
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  footerRow: {
+    marginTop: 32,
+  },
+  secondaryLinkBtn: {
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  registerText: {
-    color: '#C8C5D0', fontSize: 14, fontFamily: FONTS.medium,
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    gap: 12,
+  },
+  modalInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  modalTextBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  modalSaveBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 10,
   },
 });

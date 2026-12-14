@@ -30,6 +30,12 @@ public sealed class RedisService : IRedisService
     }
 
     /// <inheritdoc />
+    public async Task<bool> SetIfNotExistsAsync(string key, string value, TimeSpan expiry)
+    {
+        return await _db.StringSetAsync(key, value, expiry, When.NotExists);
+    }
+
+    /// <inheritdoc />
     public async Task DeleteAsync(string key)
     {
         await _db.KeyDeleteAsync(key);

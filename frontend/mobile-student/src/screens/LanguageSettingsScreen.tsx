@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView } from 'react-native';
+import React from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../App';
-import { COLORS, FONTS } from '../theme/theme';
-import { ArrowLeft, Globe, Check } from 'lucide-react-native';
+import { ArrowLeft, Check } from 'lucide-react-native';
+import { usePreferences } from '../context/PreferencesContext';
+import { MobileLanguage } from '../i18n/mobileTranslations';
 
 type LanguageSettingsScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'LanguageSettings'>;
 
@@ -11,100 +13,111 @@ interface Props {
   navigation: LanguageSettingsScreenNavigationProp;
 }
 
-const LANGUAGES = [
-  { id: 'en', name: 'English (US)', flag: '🇺🇸' },
-  { id: 'ar', name: 'العربية (Arabic)', flag: '🇪🇬' },
-  { id: 'fr', name: 'Français (French)', flag: '🇫🇷' },
-  { id: 'es', name: 'Español (Spanish)', flag: '🇪🇸' },
+const LANGUAGES: Array<{ id: MobileLanguage; name: string; sub: string; code: string }> = [
+  { id: 'en', name: 'English (US)', sub: 'Standard Academic English', code: 'EN' },
+  { id: 'ar', name: 'مصري (عامية مصرية)', sub: 'واجهة بالعامية المصرية وخط Cairo', code: 'AR' },
 ];
 
 export default function LanguageSettingsScreen({ navigation }: Props) {
-  const [selectedLanguage, setSelectedLanguage] = useState('en');
+  const { language, setLanguage, colors, fonts, t, isRtl } = usePreferences();
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerLeft}>
-          <ArrowLeft color="#FFFFFF" size={24} />
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.header, { borderBottomColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={[styles.backBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+        >
+          <ArrowLeft color={colors.textDefault} size={18} style={isRtl ? { transform: [{ rotate: '180deg' }] } : undefined} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Language</Text>
-        <View style={{ width: 40 }} />
+        <Text style={[styles.headerTitle, { color: colors.textDefault, fontFamily: fonts.extraBold }]}>
+          {t.languageScreen.title}
+        </Text>
+        <View style={{ width: 36 }} />
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        <Text style={styles.sectionTitle}>SELECT LANGUAGE</Text>
-        
-        {LANGUAGES.map((lang) => (
-          <TouchableOpacity 
-            key={lang.id} 
-            style={styles.langItem}
-            onPress={() => setSelectedLanguage(lang.id)}
-          >
-            <View style={styles.langInfo}>
-              <Text style={styles.flagText}>{lang.flag}</Text>
-              <Text style={styles.langName}>{lang.name}</Text>
-            </View>
-            {selectedLanguage === lang.id && (
-              <Check color={COLORS.primary} size={20} />
-            )}
-          </TouchableOpacity>
-        ))}
+        <Text style={[styles.sectionTitle, { color: colors.textMuted, fontFamily: fonts.bold, textAlign: isRtl ? 'right' : 'left' }]}>
+          {t.languageScreen.section}
+        </Text>
+
+        {LANGUAGES.map(lang => {
+          const active = language === lang.id;
+          return (
+            <TouchableOpacity
+              key={lang.id}
+              style={[
+                styles.langItem,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: active ? colors.primary : colors.border,
+                  flexDirection: isRtl ? 'row-reverse' : 'row',
+                },
+              ]}
+              onPress={() => setLanguage(lang.id)}
+            >
+              <View style={[styles.langInfo, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                <View style={[styles.codeBadge, { backgroundColor: active ? colors.primary : colors.surfaceElevated }]}>
+                  <Text style={{ color: active ? colors.buttonText : colors.textDefault, fontFamily: fonts.bold, fontSize: 13 }}>
+                    {lang.code}
+                  </Text>
+                </View>
+                <View>
+                  <Text style={{ color: colors.textDefault, fontSize: 15, fontFamily: fonts.bold, textAlign: isRtl ? 'right' : 'left' }}>
+                    {lang.name}
+                  </Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 12, fontFamily: fonts.regular, marginTop: 2, textAlign: isRtl ? 'right' : 'left' }}>
+                    {lang.sub}
+                  </Text>
+                </View>
+              </View>
+              {active && <Check color={colors.primary} size={20} />}
+            </TouchableOpacity>
+          );
+        })}
+
+        <Text style={{ color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12, textAlign: 'center', marginTop: 18 }}>
+          {t.languageScreen.note}
+        </Text>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
+  container: { flex: 1 },
   header: {
-    height: 64,
-    flexDirection: 'row',
+    height: 58,
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 18,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  headerLeft: {
-    padding: 4,
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  headerTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontFamily: FONTS.bold,
-  },
-  scrollContent: {
-    padding: 24,
-  },
-  sectionTitle: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontFamily: FONTS.bold,
-    letterSpacing: 1,
-    marginBottom: 20,
-  },
+  headerTitle: { fontSize: 17 },
+  scrollContent: { padding: 18 },
+  sectionTitle: { fontSize: 11, letterSpacing: 0.7, marginBottom: 12 },
   langItem: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(23, 31, 51, 0.6)',
-    padding: 20,
-    borderRadius: 20,
-    marginBottom: 12,
+    padding: 15,
+    borderRadius: 14,
+    borderWidth: 1,
+    marginBottom: 10,
   },
-  langInfo: {
-    flexDirection: 'row',
+  langInfo: { alignItems: 'center', gap: 12 },
+  codeBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    justifyContent: 'center',
     alignItems: 'center',
-    gap: 16,
-  },
-  flagText: {
-    fontSize: 24,
-  },
-  langName: {
-    color: '#DAE2FD',
-    fontSize: 16,
-    fontFamily: FONTS.medium,
   },
 });

@@ -1,26 +1,156 @@
 @import "tailwindcss";
 
 @theme {
-  --color-primary: #2B2D42;
-  --color-secondary: #8D99AE;
-  --color-accent: #EF233C;
-  --color-accent-hover: #D90429;
-  --color-background: #EDF2F4;
-  --color-surface: #FFFFFF;
-  --color-textMain: #2B2D42;
-  --color-textLight: #8D99AE;
-  --color-success: #10B981;
-  --color-warning: #F59E0B;
-  --color-danger: #EF233C;
+  --color-primary: var(--theme-primary);
+  --color-onPrimary: var(--theme-on-primary);
+  --color-secondary: var(--theme-secondary);
+  --color-tertiary: var(--theme-tertiary);
+  --color-accent: var(--theme-accent);
+  --color-accent-hover: var(--theme-accent-hover);
+  --color-background: var(--theme-background);
+  --color-surface: var(--theme-surface);
+  --color-surfaceMuted: var(--theme-surface-muted);
+  --color-surfaceElevated: var(--theme-surface-elevated);
+  --color-inputBg: var(--theme-input-bg);
+  --color-borderSubtle: var(--theme-border);
+  --color-textMain: var(--theme-text-main);
+  --color-textLight: var(--theme-text-light);
+  --color-placeholder: var(--theme-placeholder);
+  --color-tint: var(--theme-tint);
+  --color-tintStrong: var(--theme-tint-strong);
+  --color-success: var(--theme-success);
+  --color-warning: var(--theme-warning);
+  --color-danger: var(--theme-danger);
 }
 
-html, body, #root {
-  height: 100%;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  background-color: var(--color-background);
-  color: var(--color-textMain);
+/* Warm Paper Studio & Ink Light Mode (mobile-student parity) */
+:root {
+  --theme-primary: #18181B;
+  --theme-on-primary: #FFFFFF;
+  --theme-secondary: #52525B;
+  --theme-tertiary: #3F3F46;
+  --theme-accent: #18181B;
+  --theme-accent-hover: #27272A;
+  --theme-background: #FAFAFA;
+  --theme-surface: #FFFFFF;
+  --theme-surface-muted: #F4F4F5;
+  --theme-surface-elevated: #F4F4F5;
+  --theme-input-bg: #F4F4F5;
+  --theme-border: #E4E4E7;
+  --theme-text-main: #09090B;
+  --theme-text-light: #52525B;
+  --theme-placeholder: #A1A1AA;
+  --theme-tint: rgba(24, 24, 27, 0.05);
+  --theme-tint-strong: rgba(24, 24, 27, 0.08);
+  --theme-success: #047857;
+  --theme-warning: #B45309;
+  --theme-danger: #BE123C;
+  color-scheme: light;
 }
 
+/* Linear / Notion-inspired Obsidian & Ash Dark Mode (mobile-student parity) */
+html.dark {
+  --theme-primary: #F4F4F5;
+  --theme-on-primary: #09090B;
+  --theme-secondary: #A1A1AA;
+  --theme-tertiary: #D4D4D8;
+  --theme-accent: #F4F4F5;
+  --theme-accent-hover: #E4E4E7;
+  --theme-background: #09090B;
+  --theme-surface: #121215;
+  --theme-surface-muted: #18181B;
+  --theme-surface-elevated: #18181B;
+  --theme-input-bg: #18181B;
+  --theme-border: rgba(255, 255, 255, 0.09);
+  --theme-text-main: #FAFAFA;
+  --theme-text-light: #A1A1AA;
+  --theme-placeholder: #52525B;
+  --theme-tint: rgba(255, 255, 255, 0.06);
+  --theme-tint-strong: rgba(255, 255, 255, 0.09);
+  --theme-success: #10B981;
+  --theme-warning: #F59E0B;
+  --theme-danger: #F43F5E;
+  color-scheme: dark;
+}
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: 'Inter', 'Cairo', system-ui, -apple-system, sans-serif;
+    background-color: var(--theme-background);
+    color: var(--theme-text-main);
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  html[dir="rtl"], html[dir="rtl"] body, html[dir="rtl"] #root {
+    font-family: 'Cairo', 'Inter', system-ui, -apple-system, sans-serif;
+  }
+
+  input, select, textarea {
+    background-color: var(--theme-input-bg);
+    color: var(--theme-text-main);
+    border-color: var(--theme-border);
+  }
+
+  input::placeholder, textarea::placeholder {
+    color: var(--theme-placeholder);
+  }
+
+  option {
+    background-color: var(--theme-surface);
+    color: var(--theme-text-main);
+  }
+}
+
+/* Monochrome Zinc Scrollbars (Light + Dark) */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--theme-background);
+}
+::-webkit-scrollbar-thumb {
+  background: #D4D4D8;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #A1A1AA;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background: #27272A;
+}
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #3F3F46;
+}
+
+/*
+ * TEMPORARY dark-mode legibility overrides for unmigrated M2/M3 pages ONLY.
+ * Note: .bg-white and .border-gray-200 are intentionally NOT overridden so QR
+ * scan containers in LiveSession.tsx:183 and Settings.tsx:329 stay crisp white.
+ * Remove this block in M4 after M2 & M3 migrate all legacy Tailwind classes.
+ */
+html.dark .bg-gray-100 { background-color: #27272A !important; }
+html.dark .text-gray-800 { color: #D4D4D8 !important; }
+
+html.dark .bg-blue-100 { background-color: rgba(255, 255, 255, 0.08) !important; }
+html.dark .text-blue-800, html.dark .text-blue-600 { color: #E4E4E7 !important; }
+
+html.dark .bg-purple-100, html.dark .bg-violet-100 { background-color: rgba(255, 255, 255, 0.08) !important; }
+html.dark .text-purple-600, html.dark .text-violet-800 { color: #D4D4D8 !important; }
+
+html.dark .bg-teal-100 { background-color: rgba(16, 185, 129, 0.15) !important; }
+html.dark .text-teal-600 { color: #34D399 !important; }
+
+html.dark .bg-emerald-100 { background-color: rgba(16, 185, 129, 0.15) !important; }
+html.dark .text-emerald-600, html.dark .text-emerald-700, html.dark .text-emerald-800 { color: #6EE7B7 !important; }
+
+html.dark .bg-red-100 { background-color: rgba(244, 63, 94, 0.15) !important; }
+html.dark .text-red-800, html.dark .text-red-600 { color: #FDA4AF !important; }
+
+html.dark .bg-amber-100 { background-color: rgba(245, 158, 11, 0.15) !important; }
+html.dark .text-amber-600, html.dark .text-amber-700, html.dark .text-amber-800 { color: #FCD34D !important; }

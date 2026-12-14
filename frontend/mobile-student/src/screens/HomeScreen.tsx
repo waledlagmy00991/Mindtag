@@ -1,34 +1,36 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, Platform, ActivityIndicator, RefreshControl } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bell, Clock, CheckCircle2, Mail, AlertTriangle, Home, Calendar, User } from 'lucide-react-native';
+import React, { useCallback, useState } from 'react';
+import {
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, ActivityIndicator, RefreshControl,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Bell, Clock, CheckCircle2, FolderOpen, ScanLine, BookOpen } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle } from 'react-native-svg';
-import { Logo } from '../assets/Logo';
-import { COLORS, FONTS } from '../theme/theme';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { RootStackParamList } from '../../App';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { useSelector } from 'react-redux';
 import { RootState } from '../store';
 import { scheduleApi } from '../api/scheduleApi';
 import { attendanceApi } from '../api/attendanceApi';
+import { workspaceApi } from '../api/workspaceApi';
 import { useSignalR } from '../hooks/useSignalR';
-import { useState, useEffect } from 'react';
+import { usePreferences } from '../context/PreferencesContext';
 
-const CircularProgress = ({ progress }: { progress: number }) => {
-  const size = 200;
-  const strokeWidth = 14;
+const CircularProgress = ({ progress, colors, fonts, label }: { progress: number; colors: any; fonts: any; label: string }) => {
+  const size = 180;
+  const strokeWidth = 13;
   const radius = (size - strokeWidth) / 2;
   const circumference = radius * 2 * Math.PI;
-  const strokeDashoffset = circumference - (progress / 100) * circumference;
+  const clamped = Math.max(0, Math.min(100, progress));
+  const strokeDashoffset = circumference - (clamped / 100) * circumference;
 
   return (
     <View style={styles.progressRingContainer}>
       <Svg width={size} height={size}>
         <Circle
-          stroke="rgba(45, 52, 73, 0.30)"
+          stroke={colors.inputBg}
           fill="none"
           cx={size / 2}
           cy={size / 2}
@@ -36,7 +38,7 @@ const CircularProgress = ({ progress }: { progress: number }) => {
           strokeWidth={strokeWidth}
         />
         <Circle
-          stroke={COLORS.primary}
+          stroke={colors.primary}
           fill="none"
           cx={size / 2}
           cy={size / 2}
@@ -52,10 +54,10 @@ const CircularProgress = ({ progress }: { progress: number }) => {
       </Svg>
       <View style={styles.progressContent}>
         <View style={styles.progressTextRow}>
-          <Text style={styles.progressValue}>{progress}</Text>
-          <Text style={styles.progressPercent}>%</Text>
+          <Text style={[styles.progressValue, { color: colors.textDefault, fontFamily: fonts.black }]}>{Math.round(clamped)}</Text>
+          <Text style={[styles.progressPercent, { color: colors.textMuted, fontFamily: fonts.black }]}>%</Text>
         </View>
-        <Text style={styles.progressLabel}>ATTENDANCE</Text>
+        <Text style={[styles.progressLabel, { color: colors.textMuted, fontFamily: fonts.bold }]}>{label}</Text>
       </View>
     </View>
   );
@@ -65,24 +67,21 @@ export const HomeScreen = () => {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const user = useSelector((state: RootState) => state.auth.user);
-  
+  const { colors, fonts, t, isRtl, language } = usePreferences();
+
   const [nextLecture, setNextLecture] = useState<any>(null);
-  const [summary, setSummary] = useState<any>(null);
+  const [summaryItems, setSummaryItems] = useState<any[]>([]);
   const [recentActivity, setRecentActivity] = useState<any[]>([]);
+  const [coursesCount, setCoursesCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // SignalR for student alerts
   const { connection } = useSignalR('student');
 
-  useEffect(() => {
+  React.useEffect(() => {
     if (connection) {
-      connection.on('NewAnnouncement', (announcement) => {
-        console.log('SIGNALR: New Announcement', announcement);
-      });
-      connection.on('AttendanceUpdate', (data) => {
-        console.log('SIGNALR: Attendance Update', data);
-        fetchData(); // Refresh summary
+      connection.on('AttendanceUpdate', () => {
+        fetchData();
       });
     }
   }, [connection]);
@@ -90,22 +89,21 @@ export const HomeScreen = () => {
   const fetchData = async () => {
     try {
       const isStudent = user?.role === 'Student';
-      
-      const promises = [
-        scheduleApi.getNextLecture().catch(() => ({ data: null }))
-      ];
+      const [lectureRes, summaryRes, activityRes, coursesRes] = await Promise.all([
+        scheduleApi.getNextLecture().catch(() => ({ data: null })),
+        isStudent ? attendanceApi.getMySummary().catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        isStudent ? attendanceApi.getMyAttendance({ limit: 5 }).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        isStudent ? workspaceApi.getMyCourses().catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+      ]);
 
+      setNextLecture(lectureRes?.data || null);
       if (isStudent) {
-        promises.push(attendanceApi.getMySummary().catch(() => ({ data: null })));
-        promises.push(attendanceApi.getMyAttendance({ limit: 3 }).catch(() => ({ data: null })));
-      }
-
-      const [lectureRes, summaryRes, activityRes] = await Promise.all(promises);
-      
-      setNextLecture(lectureRes?.data);
-      if (isStudent) {
-        setSummary(summaryRes?.data);
-        setRecentActivity(activityRes?.data || []);
+        const sArr = Array.isArray(summaryRes?.data) ? summaryRes.data : [];
+        setSummaryItems(sArr);
+        const rawAct = activityRes?.data?.items || activityRes?.data || [];
+        setRecentActivity(Array.isArray(rawAct) ? rawAct : []);
+        const cArr = Array.isArray(coursesRes?.data) ? coursesRes.data : [];
+        setCoursesCount(cArr.length || sArr.length);
       }
     } catch (err) {
       console.error('Home Fetch Error:', err);
@@ -115,538 +113,326 @@ export const HomeScreen = () => {
     }
   };
 
-  useEffect(() => {
-    fetchData();
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      fetchData();
+    }, [])
+  );
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    fetchData();
-  };
+  // Compute accurate totals from AttendanceSummaryItemDTO[]
+  const totalSessions = summaryItems.reduce((acc, c) => acc + (c.totalSessions || 0), 0);
+  const presentDays = summaryItems.reduce((acc, c) => acc + (c.attended || 0), 0);
+  const missedDays = summaryItems.reduce((acc, c) => acc + (c.missed || 0), 0);
+  const attendancePercentage =
+    totalSessions > 0
+      ? Math.round((presentDays / totalSessions) * 100)
+      : summaryItems.length > 0
+      ? Math.round(summaryItems.reduce((a, c) => a + (c.percentage ?? 100), 0) / summaryItems.length)
+      : 100;
 
-  const attendancePercentage = summary?.overallPercentage || 0;
-  const presentDays = summary?.totalPresent || 0;
-  const missedDays = summary?.totalAbsent || 0;
+  const hasDanger = summaryItems.some(c => c.status === 'Danger');
+  const hasWarning = summaryItems.some(c => c.status === 'Warning');
+  const badgeText = hasDanger ? t.home.danger : hasWarning ? t.home.warning : t.home.safe;
+  const badgeColor = hasDanger ? colors.danger : hasWarning ? colors.warning : colors.success;
+
+  const hour = new Date().getHours();
+  const greeting =
+    hour < 12 ? t.home.greetingMorning : hour < 18 ? t.home.greetingAfternoon : t.home.greetingEvening;
+  const formattedToday = new Date().toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
 
   if (loading && !refreshing) {
     return (
-      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator size="large" color="#5DE6FF" />
+      <View style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
-  
+
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       <OfflineBanner />
+
       {/* Top Header */}
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) }]}>
-        <View style={styles.headerLeft}>
-          <View style={styles.logoIcon}>
-            <View style={[styles.logoDot, { borderColor: COLORS.purple, borderWidth: 2, borderRadius: 10 }]} />
-          </View>
-          <Text style={styles.logoText}>Mindtag</Text>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 14), backgroundColor: colors.background, flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+        <View style={[styles.headerLeft, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+          <View style={[styles.logoDot, { borderColor: colors.primary }]} />
+          <Text style={[styles.logoText, { color: colors.textDefault, fontFamily: fonts.black }]}>Mindtag</Text>
         </View>
-        <View style={styles.headerRight}>
-          <TouchableOpacity style={styles.iconButton} onPress={() => navigation.navigate('Notifications')}>
-            <Bell size={20} color={COLORS.purple} />
+        <View style={[styles.headerRight, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+          <TouchableOpacity style={[styles.iconButton, { backgroundColor: colors.surface }]} onPress={() => navigation.navigate('Notifications')}>
+            <Bell size={20} color={colors.primary} />
           </TouchableOpacity>
           <TouchableOpacity onPress={() => navigation.navigate('Profile')}>
-            <Image 
-              source={{ uri: user?.avatarUrl || 'https://ui-avatars.com/api/?name=' + (user?.fullName || 'S') }} 
-              style={styles.avatar} 
+            <Image
+              source={{ uri: user?.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.fullName || 'S')}&background=4F46E5&color=fff` }}
+              style={styles.avatar}
             />
           </TouchableOpacity>
         </View>
       </View>
 
-      <ScrollView 
-        contentContainerStyle={styles.scrollContent} 
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#5DE6FF" />
-        }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchData(); }} tintColor={colors.primary} />}
       >
-        {/* Greeting section */}
+        {/* Greeting + Date */}
         <View style={styles.greetingSection}>
-          <Text style={styles.greetingName}>
-            {user?.role === 'Student' ? 'Good Morning' : 'Welcome back'}, {user?.fullName?.split(' ')[0] || user?.role || 'User'}
+          <Text style={{ color: colors.primary, fontFamily: fonts.bold, fontSize: 12, textAlign: isRtl ? 'right' : 'left' }}>
+            {formattedToday} {user?.studentId ? `• ID: ${user.studentId}` : ''}
           </Text>
-          <Text style={styles.greetingSub}>
-            {user?.role === 'Student' 
-              ? "You're on track for this semester." 
-              : `Logged in as ${user?.role || 'Administrator'}`}
+          <Text style={[styles.greetingName, { color: colors.textDefault, fontFamily: fonts.extraBold, textAlign: isRtl ? 'right' : 'left' }]}>
+            {greeting}, {user?.fullName?.split(' ')[0] || 'Student'}
+          </Text>
+          <Text style={[styles.greetingSub, { color: colors.textMuted, fontFamily: fonts.regular, textAlign: isRtl ? 'right' : 'left' }]}>
+            {t.home.onTrack}
           </Text>
         </View>
 
         {user?.role === 'Student' && (
-          <>
-            {/* Circular Progress Card */}
-            <TouchableOpacity activeOpacity={0.9} style={styles.overviewCard} onPress={() => navigation.navigate('AttendanceHistory')}>
-              <View style={styles.safeBadge}>
-                <Text style={styles.safeBadgeText}>SAFE</Text>
+          <TouchableOpacity
+            activeOpacity={0.9}
+            style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+            onPress={() => navigation.navigate('AttendanceHistory')}
+          >
+            <View style={[styles.safeBadge, { backgroundColor: `${badgeColor}20`, borderColor: `${badgeColor}45` }]}>
+              <Text style={[styles.safeBadgeText, { color: badgeColor, fontFamily: fonts.bold }]}>{badgeText}</Text>
+            </View>
+
+            <CircularProgress progress={attendancePercentage} colors={colors} fonts={fonts} label={t.home.attendance} />
+
+            <View style={styles.statsRow}>
+              <View style={[styles.statBox, { backgroundColor: colors.inputBg }]}>
+                <Text style={[styles.statLabel, { color: colors.textMuted, fontFamily: fonts.medium }]}>{t.home.attended}</Text>
+                <Text style={[styles.statValue, { color: colors.success, fontFamily: fonts.extraBold }]}>{presentDays}</Text>
               </View>
-              
-              <CircularProgress progress={attendancePercentage} />
-              
-              <View style={styles.statsRow}>
-                <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>Present Days</Text>
-                  <Text style={styles.statValue}>{presentDays}</Text>
-                </View>
-                <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>Missed</Text>
-                  <Text style={styles.statValue}>{missedDays}</Text>
-                </View>
+              <View style={[styles.statBox, { backgroundColor: colors.inputBg }]}>
+                <Text style={[styles.statLabel, { color: colors.textMuted, fontFamily: fonts.medium }]}>{t.home.missed}</Text>
+                <Text style={[styles.statValue, { color: colors.danger, fontFamily: fonts.extraBold }]}>{missedDays}</Text>
               </View>
-            </TouchableOpacity>
-          </>
+              <View style={[styles.statBox, { backgroundColor: colors.inputBg }]}>
+                <Text style={[styles.statLabel, { color: colors.textMuted, fontFamily: fonts.medium }]}>{t.home.totalLectures}</Text>
+                <Text style={[styles.statValue, { color: colors.textDefault, fontFamily: fonts.extraBold }]}>{totalSessions}</Text>
+              </View>
+              <View style={[styles.statBox, { backgroundColor: colors.inputBg }]}>
+                <Text style={[styles.statLabel, { color: colors.textMuted, fontFamily: fonts.medium }]}>{t.home.coursesCount}</Text>
+                <Text style={[styles.statValue, { color: colors.primary, fontFamily: fonts.extraBold }]}>{coursesCount}</Text>
+              </View>
+            </View>
+          </TouchableOpacity>
         )}
 
-        {/* Up Next Card */}
-        <TouchableOpacity 
-          activeOpacity={0.9} 
+        {/* Up Next + Scan QR */}
+        <TouchableOpacity
+          activeOpacity={0.92}
           onPress={() => nextLecture && navigation.navigate('LectureDetails', { lecture: nextLecture })}
         >
-          <LinearGradient
-            colors={['#1E1B4B', '#2D3449']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.upNextCard}
-          >
-            <Text style={styles.upNextLabel}>UP NEXT</Text>
-            <Text style={styles.upNextTitle}>{nextLecture?.subjectName || 'No Classes'}</Text>
-            <View style={styles.timeLocationRow}>
-              <Clock size={14} color="#8683BA" />
-              <Text style={styles.timeLocationText}>
-                {nextLecture ? `${nextLecture.startTime} — ${nextLecture.room}` : 'Rest for now'}
+          <View style={[styles.upNextCard, { backgroundColor: '#141417', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }]}>
+            <Text style={[styles.upNextLabel, { color: '#A1A1AA', fontFamily: fonts.bold, textAlign: isRtl ? 'right' : 'left' }]}>
+              {t.home.upNext}
+            </Text>
+            <Text style={[styles.upNextTitle, { fontFamily: fonts.extraBold, textAlign: isRtl ? 'right' : 'left' }]}>
+              {nextLecture?.subjectName || t.home.noClasses}
+            </Text>
+            <View style={[styles.timeLocationRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+              <Clock size={14} color="#A1A1AA" />
+              <Text style={[styles.timeLocationText, { fontFamily: fonts.medium }]}>
+                {nextLecture ? `${nextLecture.startTime} — ${nextLecture.location || 'Hall'}` : t.home.restNow}
               </Text>
             </View>
-            
-            <TouchableOpacity activeOpacity={0.8} style={styles.scanButtonWrap} onPress={() => navigation.navigate('ScanQR')}>
-              <LinearGradient
-                colors={[COLORS.purple, COLORS.primary]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.scanButton}
-              >
-                <View style={styles.scanIconPlaceholder} />
-                <Text style={styles.scanButtonText}>Scan QR to Check-in</Text>
-              </LinearGradient>
+
+            <TouchableOpacity activeOpacity={0.85} style={styles.scanButtonWrap} onPress={() => navigation.navigate('ScanQR')}>
+              <View style={styles.scanButton}>
+                <ScanLine size={20} color="#09090B" />
+                <Text style={[styles.scanButtonText, { fontFamily: fonts.extraBold }]}>{t.home.scanButton}</Text>
+              </View>
             </TouchableOpacity>
-          </LinearGradient>
+          </View>
         </TouchableOpacity>
 
+        {/* Quick Course Folders Card */}
+        <TouchableOpacity
+          activeOpacity={0.88}
+          onPress={() => (navigation as any).navigate('CoursesTab')}
+          style={[styles.foldersShortcut, { backgroundColor: colors.surface, borderColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}
+        >
+          <View style={[styles.folderIconCircle, { backgroundColor: colors.transparentCyan }]}>
+            <FolderOpen size={24} color={colors.primary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: colors.textDefault, fontFamily: fonts.bold, fontSize: 16, textAlign: isRtl ? 'right' : 'left' }}>
+              {t.home.myFoldersTitle}
+            </Text>
+            <Text style={{ color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12, marginTop: 2, textAlign: isRtl ? 'right' : 'left' }}>
+              {t.home.myFoldersSub}
+            </Text>
+          </View>
+          <View style={[styles.openPill, { backgroundColor: colors.primary }]}>
+            <Text style={{ color: colors.buttonText, fontFamily: fonts.bold, fontSize: 12 }}>{t.home.openFolders}</Text>
+          </View>
+        </TouchableOpacity>
+
+        {/* Course Absence Limits */}
         {user?.role === 'Student' && (
-          <>
-            {/* Absence Limits */}
-            <TouchableOpacity activeOpacity={0.9} style={styles.absenceLimitsCard} onPress={() => navigation.navigate('AttendanceHistory', { filter: 'courseId' })}>
-              <Text style={styles.sectionHeading}>Absence Limits</Text>
-              
-              {(summary?.courseAttendance || []).map((course: any, index: number) => (
-                <View key={index} style={styles.limitRow}>
-                  <View style={styles.limitTextRow}>
-                    <Text style={styles.limitCourse}>{course.courseName}</Text>
-                    <Text style={styles.limitRatio}>{course.absentCount}/{course.maxAbsences || 5}</Text>
+          <TouchableOpacity
+            activeOpacity={0.9}
+            style={[styles.absenceLimitsCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+            onPress={() => navigation.navigate('AttendanceHistory')}
+          >
+            <Text style={[styles.sectionHeading, { color: colors.textMuted, fontFamily: fonts.bold, textAlign: isRtl ? 'right' : 'left' }]}>
+              {t.home.absenceLimits}
+            </Text>
+            {summaryItems.map((course, index) => {
+              const missed = course.missed || 0;
+              const limit = course.absenceLimit || 5;
+              const ratio = Math.min((missed / limit) * 100, 100);
+              const barColor = ratio >= 80 ? colors.danger : ratio >= 50 ? colors.warning : colors.primary;
+              return (
+                <View key={index} style={{ gap: 6 }}>
+                  <View style={{ flexDirection: isRtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ color: colors.textDefault, fontFamily: fonts.semiBold, fontSize: 13 }}>
+                      {course.courseCode} • {course.courseName}
+                    </Text>
+                    <Text style={{ color: colors.textMuted, fontFamily: fonts.bold, fontSize: 12 }}>
+                      {missed}/{limit}
+                    </Text>
                   </View>
-                  <View style={styles.limitTrack}>
-                    <View 
-                      style={[
-                        styles.limitFill, 
-                        { 
-                          width: `${Math.min((course.absentCount / (course.maxAbsences || 5)) * 100, 100)}%`, 
-                          backgroundColor: (course.absentCount / (course.maxAbsences || 5)) > 0.7 ? '#FFB4AB' : COLORS.primary 
-                        }
-                      ]} 
-                    />
+                  <View style={[styles.limitTrack, { backgroundColor: colors.inputBg }]}>
+                    <View style={[styles.limitFill, { width: `${ratio}%`, backgroundColor: barColor }]} />
                   </View>
                 </View>
-              ))}
-              {(!summary?.courseAttendance || summary.courseAttendance.length === 0) && (
-                <Text style={styles.greetingSub}>No course data available.</Text>
-              )}
-            </TouchableOpacity>
+              );
+            })}
+            {summaryItems.length === 0 && (
+              <Text style={{ color: colors.textMuted, fontFamily: fonts.regular, fontSize: 13 }}>{t.home.noCourseData}</Text>
+            )}
+          </TouchableOpacity>
+        )}
 
-            {/* Recent Activity */}
-            <View style={styles.recentActivitySection}>
-              <View style={styles.recentActivityHeader}>
-                <Text style={styles.recentActivityTitle}>Recent Activity</Text>
-                <TouchableOpacity onPress={() => navigation.navigate('AttendanceHistory')}>
-                  <Text style={styles.viewAllText}>VIEW ALL</Text>
-                </TouchableOpacity>
-              </View>
-              
-              <View style={styles.activityList}>
-                {(recentActivity || []).map((activity: any, index: number) => (
-                  <TouchableOpacity key={index} style={styles.activityItem} onPress={() => navigation.navigate('AttendanceHistory')}>
-                    <View style={styles.activityIconWrap}>
-                      <CheckCircle2 size={24} color={COLORS.primary} />
+        {/* Recent Activity */}
+        {user?.role === 'Student' && (
+          <View style={{ gap: 12 }}>
+            <View style={{ flexDirection: isRtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ color: colors.textDefault, fontFamily: fonts.bold, fontSize: 17 }}>{t.home.recentActivity}</Text>
+              <TouchableOpacity onPress={() => navigation.navigate('AttendanceHistory')}>
+                <Text style={{ color: colors.primary, fontFamily: fonts.bold, fontSize: 12 }}>{t.home.viewAll}</Text>
+              </TouchableOpacity>
+            </View>
+
+            {recentActivity.length === 0 ? (
+              <Text style={{ color: colors.textMuted, fontFamily: fonts.regular, fontSize: 13 }}>{t.home.noActivity}</Text>
+            ) : (
+              recentActivity.map((activity, index) => {
+                const statusStr = activity.status === 0 || activity.status === 'Present'
+                  ? 'Present'
+                  : activity.status === 1 || activity.status === 'Late'
+                  ? 'Late'
+                  : 'Absent';
+                return (
+                  <TouchableOpacity
+                    key={index}
+                    style={[styles.activityItem, { backgroundColor: colors.surface, borderColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}
+                    onPress={() => navigation.navigate('AttendanceHistory')}
+                  >
+                    <View style={[styles.activityIconWrap, { backgroundColor: colors.inputBg }]}>
+                      <CheckCircle2 size={22} color={statusStr === 'Present' ? colors.success : statusStr === 'Late' ? colors.warning : colors.danger} />
                     </View>
-                    <View style={styles.activityInfo}>
-                      <Text style={styles.activityTitle}>{activity.status === 'Present' ? 'Checked in' : 'Missed'}: {activity.courseName}</Text>
-                      <Text style={styles.activityTime}>{new Date(activity.scannedAt).toLocaleDateString()} at {new Date(activity.scannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: colors.textDefault, fontFamily: fonts.bold, fontSize: 14, textAlign: isRtl ? 'right' : 'left' }}>
+                        {statusStr === 'Present' ? t.home.checkedIn : statusStr === 'Late' ? t.home.lateStatus : t.home.missedStatus}: {activity.courseName}
+                      </Text>
+                      <Text style={{ color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12, marginTop: 2, textAlign: isRtl ? 'right' : 'left' }}>
+                        {new Date(activity.scannedAt).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US')} • {new Date(activity.scannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </Text>
                     </View>
                   </TouchableOpacity>
-                ))}
-                {(!recentActivity || recentActivity.length === 0) && (
-                  <Text style={styles.greetingSub}>No recent activity found.</Text>
-                )}
-              </View>
-            </View>
-          </>
+                );
+              })
+            )}
+          </View>
         )}
-        
       </ScrollView>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
+  container: { flex: 1 },
   header: {
-    flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingBottom: 16,
-    backgroundColor: COLORS.background,
-    zIndex: 10,
+    paddingHorizontal: 20,
+    paddingBottom: 12,
   },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  logoIcon: {
-    width: 24,
-    height: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  logoDot: {
-    width: 14,
-    height: 14,
-  },
-  logoText: {
-    color: '#FFF',
-    fontFamily: FONTS.black,
-    fontSize: 20,
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-  },
-  iconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-  },
-  scrollContent: {
-    padding: 24,
-    paddingBottom: 120, // Space for tab bar
-    gap: 32,
-  },
-  greetingSection: {
-    gap: 8,
-  },
-  greetingName: {
-    color: COLORS.textDefault,
-    fontFamily: FONTS.extraBold,
-    fontSize: 32,
-    lineHeight: 38,
-  },
-  greetingSub: {
-    color: COLORS.textMuted,
-    fontFamily: FONTS.regular,
-    fontSize: 16,
-    lineHeight: 24,
-  },
+  headerLeft: { alignItems: 'center', gap: 10 },
+  logoDot: { width: 14, height: 14, borderWidth: 3, borderRadius: 7 },
+  logoText: { fontSize: 20 },
+  headerRight: { alignItems: 'center', gap: 12 },
+  iconButton: { width: 40, height: 40, borderRadius: 14, justifyContent: 'center', alignItems: 'center' },
+  avatar: { width: 38, height: 38, borderRadius: 19 },
+  scrollContent: { padding: 20, paddingBottom: 120, gap: 20 },
+  greetingSection: { gap: 4 },
+  greetingName: { fontSize: 28, lineHeight: 36 },
+  greetingSub: { fontSize: 14 },
   overviewCard: {
-    backgroundColor: COLORS.surface,
     borderRadius: 24,
-    padding: 32,
+    borderWidth: 1,
+    padding: 22,
     alignItems: 'center',
     position: 'relative',
-    overflow: 'hidden',
   },
   safeBadge: {
     position: 'absolute',
-    top: 24,
-    right: 24,
-    backgroundColor: 'rgba(93, 230, 255, 0.10)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
+    top: 16,
+    right: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(93, 230, 255, 0.20)',
   },
-  safeBadgeText: {
-    color: COLORS.primary,
-    fontFamily: FONTS.bold,
-    fontSize: 10,
-    letterSpacing: 1,
-  },
-  progressRingContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 10,
-  },
-  progressContent: {
-    position: 'absolute',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  progressTextRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  progressValue: {
-    color: COLORS.textDefault,
-    fontFamily: FONTS.black,
-    fontSize: 48,
-    lineHeight: 56,
-  },
-  progressPercent: {
-    color: COLORS.textDefault,
-    fontFamily: FONTS.black,
-    fontSize: 24,
-    lineHeight: 34,
-    opacity: 0.6,
-    marginTop: 6,
-  },
-  progressLabel: {
-    color: COLORS.textMuted,
-    fontFamily: FONTS.bold,
-    fontSize: 10,
-    letterSpacing: 1.2,
-    marginTop: 4,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: 16,
-    width: '100%',
-    marginTop: 20,
-  },
-  statBox: {
-    flex: 1,
-    backgroundColor: COLORS.inputBg,
-    borderRadius: 16,
-    padding: 12,
-    alignItems: 'center',
-    gap: 4,
-  },
-  statLabel: {
-    color: COLORS.textMuted,
-    fontFamily: FONTS.regular,
-    fontSize: 12,
-  },
-  statValue: {
-    color: COLORS.textDefault,
-    fontFamily: FONTS.bold,
-    fontSize: 20,
-  },
-  upNextCard: {
-    borderRadius: 24,
-    padding: 24,
-  },
-  upNextLabel: {
-    color: COLORS.primary,
-    fontFamily: FONTS.bold,
-    fontSize: 10,
-    letterSpacing: 1,
-    marginBottom: 12,
-  },
-  upNextTitle: {
-    color: '#FFF',
-    fontFamily: FONTS.bold,
-    fontSize: 24,
-    marginBottom: 8,
-  },
-  timeLocationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 24,
-  },
-  timeLocationText: {
-    color: '#8683BA',
-    fontFamily: FONTS.medium,
-    fontSize: 14,
-  },
-  scanButtonWrap: {
-    borderRadius: 16,
-    overflow: 'hidden',
-  },
+  safeBadgeText: { fontSize: 10 },
+  progressRingContainer: { alignItems: 'center', justifyContent: 'center', marginVertical: 8 },
+  progressContent: { position: 'absolute', alignItems: 'center' },
+  progressTextRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  progressValue: { fontSize: 42 },
+  progressPercent: { fontSize: 20, marginTop: 6 },
+  progressLabel: { fontSize: 10, letterSpacing: 1 },
+  statsRow: { flexDirection: 'row', gap: 8, width: '100%', marginTop: 14 },
+  statBox: { flex: 1, borderRadius: 14, padding: 10, alignItems: 'center', gap: 2 },
+  statLabel: { fontSize: 11 },
+  statValue: { fontSize: 18 },
+  upNextCard: { borderRadius: 24, padding: 22 },
+  upNextLabel: { fontSize: 11, letterSpacing: 0.8, marginBottom: 6 },
+  upNextTitle: { color: '#FFF', fontSize: 22, marginBottom: 6 },
+  timeLocationRow: { alignItems: 'center', gap: 6, marginBottom: 18 },
+  timeLocationText: { color: '#E2E8F0', fontSize: 13 },
+  scanButtonWrap: { borderRadius: 14, overflow: 'hidden' },
   scanButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#FAFAFA',
     paddingVertical: 14,
     gap: 10,
   },
-  scanIconPlaceholder: {
-    width: 20,
-    height: 20,
-    borderWidth: 2,
-    borderColor: '#2D2A5B',
-    borderRadius: 4,
-  },
-  scanButtonText: {
-    color: '#2D2A5B',
-    fontFamily: FONTS.bold,
-    fontSize: 16,
-  },
-  absenceLimitsCard: {
-    backgroundColor: COLORS.inputBg,
-    borderRadius: 24,
-    padding: 24,
-    gap: 20,
-  },
-  sectionHeading: {
-    color: COLORS.textMuted,
-    fontFamily: FONTS.bold,
-    fontSize: 12,
-    letterSpacing: 1.2,
-    textTransform: 'uppercase',
-  },
-  limitRow: {
-    gap: 8,
-  },
-  limitTextRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  scanButtonText: { color: '#09090B', fontSize: 15 },
+  foldersShortcut: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 16,
     alignItems: 'center',
-  },
-  limitCourse: {
-    color: COLORS.textDefault,
-    fontFamily: FONTS.semiBold,
-    fontSize: 13,
-  },
-  limitRatio: {
-    color: COLORS.textMuted,
-    fontFamily: FONTS.semiBold,
-    fontSize: 13,
-  },
-  limitTrack: {
-    height: 6,
-    backgroundColor: '#060E20',
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  limitFill: {
-    height: '100%',
-    borderRadius: 3,
-  },
-  recentActivitySection: {
-    gap: 16,
-  },
-  recentActivityHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  recentActivityTitle: {
-    color: COLORS.textDefault,
-    fontFamily: FONTS.bold,
-    fontSize: 18,
-  },
-  viewAllText: {
-    color: COLORS.primary,
-    fontFamily: FONTS.bold,
-    fontSize: 12,
-    letterSpacing: 1.2,
-  },
-  activityList: {
     gap: 12,
   },
-  activityItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#131B2E',
-    padding: 16,
-    borderRadius: 20,
-    gap: 16,
-  },
-  activityIconWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: COLORS.inputBg,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  activityInfo: {
-    flex: 1,
-    justifyContent: 'center',
-    gap: 2,
-  },
-  activityTitle: {
-    color: COLORS.textDefault,
-    fontFamily: FONTS.bold,
-    fontSize: 15,
-  },
-  activityTime: {
-    color: COLORS.textMuted,
-    fontFamily: FONTS.regular,
-    fontSize: 13,
-  },
-  tabBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 80,
-    backgroundColor: 'rgba(23, 31, 51, 0.85)',
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 20,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.05)',
-  },
-  tabItemActive: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  tabActiveBg: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 16,
-    gap: 8,
-  },
-  tabTextActive: {
-    color: '#0F172A',
-    fontFamily: FONTS.bold,
-    fontSize: 11,
-  },
-  tabItemInactive: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  tabTextInactive: {
-    color: '#94A3B8',
-    fontFamily: FONTS.bold,
-    fontSize: 10,
-  },
+  folderIconCircle: { width: 46, height: 46, borderRadius: 14, justifyContent: 'center', alignItems: 'center' },
+  openPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
+  absenceLimitsCard: { borderRadius: 22, borderWidth: 1, padding: 18, gap: 14 },
+  sectionHeading: { fontSize: 12, letterSpacing: 0.6 },
+  limitTrack: { height: 7, borderRadius: 4, overflow: 'hidden' },
+  limitFill: { height: '100%', borderRadius: 4 },
+  activityItem: { borderRadius: 18, borderWidth: 1, padding: 14, alignItems: 'center', gap: 12 },
+  activityIconWrap: { width: 42, height: 42, borderRadius: 14, justifyContent: 'center', alignItems: 'center' },
 });

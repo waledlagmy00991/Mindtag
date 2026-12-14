@@ -58,7 +58,13 @@ public sealed class ErrorHandlingMiddleware
 
         // ─── §14.8 — Rate Limiting & Abuse ────────────────────────────
         ["RATE_LIMIT_EXCEEDED"]       = StatusCodes.Status429TooManyRequests,
+        ["RESET_RATE_LIMITED"]        = StatusCodes.Status429TooManyRequests,
+        ["TOTP_RATE_LIMITED"]         = StatusCodes.Status429TooManyRequests,
+        ["RESET_CODE_INVALID"]        = StatusCodes.Status400BadRequest,
         ["ACCOUNT_LOCKED"]            = StatusCodes.Status423Locked,
+        ["ACCOUNT_REVIEW_SUSPENDED"]  = StatusCodes.Status423Locked,
+        ["RECOVERY_UNAVAILABLE"]      = StatusCodes.Status503ServiceUnavailable,
+        ["EMAIL_DELIVERY_UNAVAILABLE"] = StatusCodes.Status503ServiceUnavailable,
     };
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -106,13 +112,14 @@ public sealed class ErrorHandlingMiddleware
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             context.Response.ContentType = "application/json";
 
-                var response = new
+            var response = new
                 {
                     success = false,
                     error = new
                     {
                         code = "INTERNAL_ERROR",
-                        message = ex.ToString()
+                    message = "An unexpected error occurred.",
+                    traceId = context.TraceIdentifier
                     }
                 };
 

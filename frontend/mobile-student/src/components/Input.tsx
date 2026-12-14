@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, TextInput, Text, StyleSheet, TextInputProps, TouchableOpacity } from 'react-native';
-import { COLORS, FONTS } from '../theme/theme';
 import { Eye, EyeOff } from 'lucide-react-native';
+import { usePreferences } from '../context/PreferencesContext';
 
 interface InputProps extends TextInputProps {
   label: string;
@@ -11,23 +11,26 @@ interface InputProps extends TextInputProps {
 
 export const Input: React.FC<InputProps> = ({ label, isPassword, rightIcon, ...props }) => {
   const [isSecure, setIsSecure] = React.useState(isPassword);
+  const { colors, fonts, isRtl } = usePreferences();
 
   return (
     <View style={styles.container}>
-      <Text style={styles.label}>{label}</Text>
-      <View style={styles.inputContainer}>
+      <Text style={[styles.label, { color: colors.textMuted, fontFamily: fonts.medium, textAlign: isRtl ? 'right' : 'left' }]}>
+        {label}
+      </Text>
+      <View style={[styles.inputContainer, { backgroundColor: colors.inputBg, borderColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
         <TextInput
-          style={styles.input}
-          placeholderTextColor={COLORS.textPlaceholder}
+          style={[styles.input, { color: colors.textDefault, fontFamily: fonts.medium, textAlign: isRtl ? 'right' : 'left' }]}
+          placeholderTextColor={colors.textPlaceholder}
           secureTextEntry={isSecure}
           {...props}
         />
         {isPassword ? (
           <TouchableOpacity onPress={() => setIsSecure(!isSecure)} style={styles.iconContainer}>
             {isSecure ? (
-              <EyeOff color={COLORS.textMuted} size={20} />
+              <EyeOff color={colors.textMuted} size={20} />
             ) : (
-              <Eye color={COLORS.textMuted} size={20} />
+              <Eye color={colors.textMuted} size={20} />
             )}
           </TouchableOpacity>
         ) : rightIcon ? (
@@ -39,32 +42,18 @@ export const Input: React.FC<InputProps> = ({ label, isPassword, rightIcon, ...p
 };
 
 const styles = StyleSheet.create({
-  container: {
-    marginBottom: 16,
-  },
-  label: {
-    color: COLORS.textMuted,
-    fontSize: 16,
-    fontFamily: FONTS.medium,
-    marginBottom: 8,
-  },
+  container: { marginBottom: 16 },
+  label: { fontSize: 14, marginBottom: 8 },
   inputContainer: {
-    flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.inputBg,
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.05)',
   },
   input: {
     flex: 1,
-    height: 56,
+    height: 52,
     paddingHorizontal: 16,
-    color: COLORS.textDefault,
-    fontSize: 16,
-    fontFamily: FONTS.medium,
+    fontSize: 15,
   },
-  iconContainer: {
-    padding: 16,
-  },
+  iconContainer: { padding: 14 },
 });

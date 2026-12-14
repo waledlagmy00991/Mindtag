@@ -10,7 +10,8 @@ public sealed record ScheduleSlotDTO(
     string EndTime,
     string? Location,
     string? InstructorName,
-    Guid? CourseId);
+    Guid? CourseId,
+    string SessionKind = "Lecture");
 
 public sealed record NextLectureDTO(
     Guid? CourseId,
@@ -23,17 +24,15 @@ public sealed record NextLectureDTO(
     bool HasActiveSession);
 
 public sealed record CreateSlotRequest(
-    string SubjectName,
-    DayOfWeek DayOfWeek,
-    string StartTime,
-    string EndTime,
-    string? Location,
-    string? InstructorName,
-    Guid? CourseId);
+    Guid? CourseScheduleId = null,
+    Guid? CourseId = null,
+    string? SubjectName = null,
+    DayOfWeek? DayOfWeek = null,
+    string? StartTime = null,
+    string? EndTime = null,
+    string? Location = null,
+    string? InstructorName = null,
+    string? SessionKind = null);
 
 public sealed record UpdateSlotRequest(
-    string? SubjectName,
-    string? StartTime,
-    string? EndTime,
-    string? Location,
-    string? InstructorName);
+    Guid? CourseScheduleId = null);

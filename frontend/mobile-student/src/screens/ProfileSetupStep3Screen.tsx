@@ -1,50 +1,53 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Platform, KeyboardAvoidingView, ActivityIndicator, Alert } from 'react-native';
+import {
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, Platform,
+  KeyboardAvoidingView, ActivityIndicator, Alert
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Bell, Clock, Megaphone, ClipboardList, Lock } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { GradientBackground } from '../components/GradientBackground';
-import { GradientButton } from '../components/GradientButton';
-import { COLORS, FONTS } from '../theme/theme';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RootStackParamList } from '../../App';
 import { useDispatch } from 'react-redux';
+import * as SecureStore from 'expo-secure-store';
+import { RootStackParamList } from '../../App';
+import { GradientBackground } from '../components/GradientBackground';
+import { GradientButton } from '../components/GradientButton';
 import { setCredentials } from '../store/authSlice';
 import { authApi } from '../api/authApi';
-import * as SecureStore from 'expo-secure-store';
+import { usePreferences } from '../context/PreferencesContext';
 
 type ProfileSetupStep3RouteProp = RouteProp<RootStackParamList, 'ProfileSetupStep3'>;
-
-const FEATURES = [
-  {
-    id: 1,
-    title: 'Lecture Reminders',
-    subtitle: 'Never miss the start of a session.',
-    icon: <Clock size={20} color={COLORS.primary} />
-  },
-  {
-    id: 2,
-    title: 'Professor Announcements',
-    subtitle: 'Real-time updates from your faculty.',
-    icon: <Megaphone size={20} color={COLORS.primary} />
-  },
-  {
-    id: 3,
-    title: 'Attendance Alerts',
-    subtitle: 'Instant confirmation of your presence.',
-    icon: <ClipboardList size={20} color={COLORS.primary} />
-  }
-];
 
 export const ProfileSetupStep3Screen = () => {
   const route = useRoute<ProfileSetupStep3RouteProp>();
   const { registrationData, academicData, selectedCourses } = route.params;
-  
+  const { colors, fonts, isRtl } = usePreferences();
+
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const dispatch = useDispatch();
   const [loading, setLoading] = useState(false);
-  
+
+  const features = [
+    {
+      id: 1,
+      title: isRtl ? 'تذكير المحاضرات' : 'Lecture Reminders',
+      subtitle: isRtl ? 'اعرف ميعاد محاضرتك قبلها بوقت كافي.' : 'Stay ahead of every upcoming session.',
+      icon: <Clock size={18} color={colors.textDefault} />,
+    },
+    {
+      id: 2,
+      title: isRtl ? 'منشورات الكلية' : 'Faculty Announcements',
+      subtitle: isRtl ? 'أحدث أخبار الدكاترة وموادك أول بأول.' : 'Official updates from your professors.',
+      icon: <Megaphone size={18} color={colors.textDefault} />,
+    },
+    {
+      id: 3,
+      title: isRtl ? 'تأكيد الحضور' : 'Attendance Alerts',
+      subtitle: isRtl ? 'تأكيد فوري لحالتك ونسب الغياب.' : 'Instant presence and limit tracking.',
+      icon: <ClipboardList size={18} color={colors.textDefault} />,
+    },
+  ];
+
   const handleFinish = async () => {
     setLoading(true);
     try {
@@ -53,124 +56,117 @@ export const ProfileSetupStep3Screen = () => {
         '2nd Year': 2,
         '3rd Year': 3,
         '4th Year': 4,
-        'Masters': 5
+        Masters: 5,
       };
-      
+
+      const yearVal = typeof academicData.year === 'number'
+        ? academicData.year
+        : yearMap[academicData.year] || 1;
+
       const registrationPayload = {
         ...registrationData,
-        ...academicData,
-        year: yearMap[academicData.year] || 1,
+        studentId: academicData.studentId,
+        department: academicData.department,
+        year: yearVal,
+        facultyId: academicData.facultyId || null,
+        facultyName: academicData.facultyName || null,
+        academicYearId: academicData.academicYearId || null,
+        academicDepartmentId: academicData.academicDepartmentId || null,
+        studentGroupId: academicData.studentGroupId || null,
+        sectionGroup: academicData.sectionGroup || null,
         role: 'Student',
         courseIds: selectedCourses,
       };
 
-      console.log('Finalizing Registration with payload:', JSON.stringify(registrationPayload, null, 2));
-      
       const response = await authApi.register(registrationPayload);
       const { user, accessToken, refreshToken } = response.data;
 
-      // Notification setup is skipped in Expo Go (SDK 53+ removed remote notification support).
-      // In a production/dev build, we would request permissions and register FCM token here.
-      console.log('Registration successful — notification setup deferred to production build.');
-
-      // Persist tokens
       await SecureStore.setItemAsync('accessToken', accessToken);
       await SecureStore.setItemAsync('refreshToken', refreshToken);
 
-      // Update Redux state
-      dispatch(setCredentials({ 
-        user: { ...user, isProfileComplete: true }, 
-        accessToken, 
-        refreshToken 
+      dispatch(setCredentials({
+        user: { ...user, isProfileComplete: true },
+        accessToken,
+        refreshToken,
       }));
-      
-      // RootNavigator will handle navigation to Home because isAuthenticated becomes true
     } catch (err: any) {
-      console.error('Registration Finalization Error:', err.response?.data || err.message);
-      const errorMsg = err.response?.data?.error?.message 
-        || (err.response?.data?.errors ? 'Validation Error: ' + JSON.stringify(err.response.data.errors) : null)
-        || 'Registration failed at the last step. Please try again.';
-      Alert.alert('Registration Failed', errorMsg);
+      const errorMsg =
+        err.response?.data?.error?.message ||
+        (err.response?.data?.errors ? 'Validation Error: ' + JSON.stringify(err.response.data.errors) : null) ||
+        'Registration failed at the last step. Please try again.';
+      Alert.alert(isRtl ? 'فشل التسجيل' : 'Registration Failed', errorMsg);
     } finally {
       setLoading(false);
     }
   };
 
-
   return (
     <GradientBackground>
       <SafeAreaView style={styles.safeArea}>
-        <KeyboardAvoidingView 
-          style={{ flex: 1 }} 
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-            {/* Progress Header */}
             <View style={styles.progressContainer}>
-              <View style={styles.dotsRow}>
-                <View style={styles.dotInactive} />
-                <View style={styles.dotInactive} />
-                <View style={styles.dotActiveContainer}>
-                  <LinearGradient
-                    colors={[COLORS.purple, COLORS.primary]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    style={styles.dotActive}
-                  />
-                </View>
+              <View style={styles.progressBarWrapper}>
+                <View style={[styles.progressSegment, { backgroundColor: colors.border }]} />
+                <View style={[styles.progressSegment, { backgroundColor: colors.border }]} />
+                <View style={[styles.progressSegment, { backgroundColor: colors.primary }]} />
               </View>
-              <Text style={styles.stepText}>STEP 3 OF 3</Text>
+              <Text style={[styles.stepText, { color: colors.textMuted, fontFamily: fonts.bold }]}>
+                {isRtl ? 'الخطوة 3 من 3' : 'STEP 3 OF 3'}
+              </Text>
             </View>
 
-            {/* Titles */}
             <View style={styles.headerContainer}>
-              <Text style={styles.title}>Stay on top of your classes</Text>
-            </View>
-
-            {/* Big Bell Icon */}
-            <View style={styles.heroIconContainer}>
-              <View style={styles.heroGlow}>
-                <Bell size={64} fill={COLORS.primary} color={COLORS.primary} />
+              <View style={[styles.heroIconBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Bell size={28} color={colors.textDefault} />
               </View>
+              <Text style={[styles.title, { color: colors.textDefault, fontFamily: fonts.extraBold }]}>
+                {isRtl ? 'جاهز للانطلاق' : 'Ready to get started'}
+              </Text>
             </View>
 
-            {/* Feature Cards */}
             <View style={styles.featuresContainer}>
-              {FEATURES.map(feature => (
-                <View key={feature.id} style={styles.featureCard}>
-                  <View style={styles.iconBox}>{feature.icon}</View>
-                  <View style={styles.featureTexts}>
-                    <Text style={styles.featureTitle}>{feature.title}</Text>
-                    <Text style={styles.featureSubtitle}>{feature.subtitle}</Text>
+              {features.map(feature => (
+                <View
+                  key={feature.id}
+                  style={[styles.featureCard, { backgroundColor: colors.surface, borderColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}
+                >
+                  <View style={[styles.iconBox, { backgroundColor: colors.surfaceElevated }]}>{feature.icon}</View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: colors.textDefault, fontSize: 14, fontFamily: fonts.bold, textAlign: isRtl ? 'right' : 'left' }}>
+                      {feature.title}
+                    </Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 12, fontFamily: fonts.regular, textAlign: isRtl ? 'right' : 'left' }}>
+                      {feature.subtitle}
+                    </Text>
                   </View>
                 </View>
               ))}
             </View>
 
-            {/* Footer Actions */}
             <View style={styles.footer}>
-              {/* Security Badge */}
               <View style={styles.securityBadge}>
-                <Lock size={12} color={COLORS.textMuted} />
-                <Text style={styles.securityText}>YOUR DATA IS ENCRYPTED AND PRIVATE</Text>
+                <Lock size={12} color={colors.textMuted} />
+                <Text style={{ color: colors.textMuted, fontSize: 10.5, fontFamily: fonts.medium }}>
+                  {isRtl ? 'بياناتك مشفرة ومحمية بالكامل' : 'YOUR DATA IS ENCRYPTED AND PRIVATE'}
+                </Text>
               </View>
 
               {loading ? (
-                <ActivityIndicator size="large" color={COLORS.primary} />
+                <ActivityIndicator size="small" color={colors.primary} />
               ) : (
-                <GradientButton 
-                  title="Enable Notifications & Finish" 
-                  onPress={handleFinish} 
-                />
+                <GradientButton title={isRtl ? 'إنهاء وإنشاء الحساب' : 'Finish Setup'} onPress={handleFinish} />
               )}
-              
-              <TouchableOpacity 
-                style={styles.skipContainer} 
-                activeOpacity={0.7} 
-                onPress={handleFinish}
+
+              <TouchableOpacity
+                style={styles.skipContainer}
+                activeOpacity={0.7}
+                onPress={() => navigation.goBack()}
                 disabled={loading}
               >
-                <Text style={styles.skipText}>Not now, just finish</Text>
+                <Text style={{ color: colors.textMuted, fontSize: 13, fontFamily: fonts.medium }}>
+                  {isRtl ? 'رجوع' : 'Go back'}
+                </Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -181,135 +177,19 @@ export const ProfileSetupStep3Screen = () => {
 };
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: 24,
-    paddingBottom: 100,
-  },
-  progressContainer: {
-    alignItems: 'center',
-    marginBottom: 32,
-    marginTop: 10,
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 16,
-    alignItems: 'center',
-  },
-  dotInactive: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#2D3449',
-  },
-  dotActiveContainer: {
-    width: 24,
-    height: 8,
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  dotActive: {
-    flex: 1,
-  },
-  stepText: {
-    color: '#D1D5DB',
-    fontFamily: FONTS.bold,
-    fontSize: 10,
-    letterSpacing: 1.2,
-    textTransform: 'uppercase',
-  },
-  headerContainer: {
-    marginBottom: 32,
-    alignItems: 'center',
-  },
-  title: {
-    color: COLORS.textDefault,
-    fontFamily: FONTS.extraBold,
-    fontSize: 24,
-    lineHeight: 32,
-    textAlign: 'center',
-  },
-  heroIconContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 40,
-  },
-  heroGlow: {
-    width: 140,
-    height: 140,
-    borderRadius: 70,
-    backgroundColor: 'rgba(93, 230, 255, 0.05)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  featuresContainer: {
-    gap: 16,
-    marginBottom: 40,
-  },
-  featureCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#131B2E',
-    borderRadius: 24,
-    padding: 16,
-    gap: 16,
-  },
-  iconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: '#2D3449',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  featureTexts: {
-    flex: 1,
-  },
-  featureTitle: {
-    color: COLORS.textDefault,
-    fontFamily: FONTS.bold,
-    fontSize: 14,
-    marginBottom: 4,
-  },
-  featureSubtitle: {
-    color: COLORS.textMuted,
-    fontFamily: FONTS.regular,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  footer: {
-    gap: 16,
-    marginTop: 'auto',
-  },
-  securityBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(30, 27, 75, 0.40)',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 16,
-    marginBottom: 8,
-    gap: 8,
-  },
-  securityText: {
-    color: COLORS.textMuted,
-    fontFamily: FONTS.bold,
-    fontSize: 10,
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-  },
-  skipContainer: {
-    alignItems: 'center',
-    paddingVertical: 8,
-    marginBottom: 24,
-  },
-  skipText: {
-    color: COLORS.textMuted,
-    fontFamily: FONTS.medium,
-    fontSize: 14,
-  },
+  safeArea: { flex: 1 },
+  scrollContent: { padding: 20, paddingBottom: 40 },
+  progressContainer: { alignItems: 'center', marginBottom: 24, marginTop: 8 },
+  progressBarWrapper: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  progressSegment: { width: 44, height: 4, borderRadius: 2 },
+  stepText: { fontSize: 10.5, letterSpacing: 0.8 },
+  headerContainer: { alignItems: 'center', marginBottom: 24, gap: 12 },
+  heroIconBox: { width: 64, height: 64, borderRadius: 16, borderWidth: 1, justifyContent: 'center', alignItems: 'center' },
+  title: { fontSize: 24, textAlign: 'center', letterSpacing: -0.4 },
+  featuresContainer: { gap: 10, marginBottom: 28 },
+  featureCard: { alignItems: 'center', borderRadius: 14, borderWidth: 1, padding: 14, gap: 12 },
+  iconBox: { width: 38, height: 38, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  footer: { gap: 12 },
+  securityBadge: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginBottom: 4 },
+  skipContainer: { alignItems: 'center', padding: 8 },
 });

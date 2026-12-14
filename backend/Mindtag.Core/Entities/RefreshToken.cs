@@ -21,6 +21,9 @@ public sealed class RefreshToken
     /// <summary>Token creation timestamp (UTC).</summary>
     public DateTime CreatedAt { get; set; }
 
+    /// <summary>UTC time of the primary password authentication; rotation must preserve it.</summary>
+    public DateTime AuthenticatedAtUtc { get; set; }
+
     // ─── Navigation Properties ─────────────────────────────────────────────
 
     /// <summary>The token owner.</summary>

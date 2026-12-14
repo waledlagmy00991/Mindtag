@@ -11,13 +11,17 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: 'http://Mindtag.somee.com',
+        target: 'http://localhost:5000',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, '')
       },
       '/hubs': {
-        target: 'http://Mindtag.somee.com',
+        target: 'http://localhost:5000',
         ws: true,
+      },
+      '/uploads': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
       }
     }
   }

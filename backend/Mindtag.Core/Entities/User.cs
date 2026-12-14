@@ -16,6 +16,20 @@ public sealed class User
     /// <summary>BCrypt-hashed password (cost factor 12).</summary>
     public string PasswordHash { get; set; } = string.Empty;
 
+    /// <summary>Forces bulk-imported accounts to replace their one-time password before using protected APIs.</summary>
+    public bool MustChangePassword { get; set; }
+
+    /// <summary>Data-protection encrypted TOTP seed. Never returned by API after enrollment.</summary>
+    public string? TotpSecretProtected { get; set; }
+
+    /// <summary>Whether TOTP enrollment has been confirmed.</summary>
+    public bool TotpEnabled { get; set; }
+
+    /// <summary>JSON array of salted/hash-form recovery-code verifiers, consumed once.</summary>
+    public string? TotpRecoveryCodeHashes { get; set; }
+    public DateTime? StepUpVerifiedAtUtc { get; set; }
+    public long TotpLastAcceptedCounter { get; set; } = -1;
+
     /// <summary>Full display name of the user.</summary>
     public string FullName { get; set; } = string.Empty;
 
@@ -30,6 +44,11 @@ public sealed class User
 
     /// <summary>Soft-delete flag. Inactive users cannot log in.</summary>
     public bool IsActive { get; set; } = true;
+
+    /// <summary>Security-review hold; unlike administrative deactivation, this is released by case review.</summary>
+    public bool SecurityReviewSuspended { get; set; }
+    public DateTime? SecurityReviewSuspendedAtUtc { get; set; }
+    public string? SecurityReviewReason { get; set; }
 
     /// <summary>Account creation timestamp (UTC).</summary>
     public DateTime CreatedAt { get; set; }

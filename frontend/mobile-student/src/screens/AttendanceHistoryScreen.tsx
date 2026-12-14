@@ -1,19 +1,14 @@
-import React from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { ArrowLeft, Filter, ChevronRight, Home, Calendar, Bell, User } from 'lucide-react-native';
-import { COLORS, FONTS } from '../theme/theme';
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, RefreshControl } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { ArrowLeft } from 'lucide-react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { RouteProp } from '@react-navigation/native';
 import { RootStackParamList } from '../../App';
+import { attendanceApi } from '../api/attendanceApi';
+import { usePreferences } from '../context/PreferencesContext';
 
 type AttendanceHistoryScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'AttendanceHistory'>;
-
-import { RouteProp } from '@react-navigation/native';
-import { attendanceApi } from '../api/attendanceApi';
-import { useState, useEffect } from 'react';
-import { ActivityIndicator, RefreshControl } from 'react-native';
-import { Loader2 } from 'lucide-react-native';
-
 type AttendanceHistoryScreenRouteProp = RouteProp<RootStackParamList, 'AttendanceHistory'>;
 
 interface Props {
@@ -21,11 +16,17 @@ interface Props {
   route: AttendanceHistoryScreenRouteProp;
 }
 
-export default function AttendanceHistoryScreen({ navigation, route }: Props) {
-  const initialFilter = route.params?.filter || 'ALL';
-  const [activeFilter, setActiveFilter] = useState(initialFilter === 'courseId' ? 'COMPUTER SCIENCE' : 'ALL');
+const normalizeStatus = (s: any): 'Present' | 'Late' | 'Absent' => {
+  if (s === 0 || s === 'Present') return 'Present';
+  if (s === 1 || s === 'Late') return 'Late';
+  return 'Absent';
+};
+
+export default function AttendanceHistoryScreen({ navigation }: Props) {
+  const { colors, fonts, isRtl, language } = usePreferences();
+  const [activeFilter, setActiveFilter] = useState('ALL');
   const [history, setHistory] = useState<any[]>([]);
-  const [summary, setSummary] = useState<any>(null);
+  const [summary, setSummary] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -33,10 +34,10 @@ export default function AttendanceHistoryScreen({ navigation, route }: Props) {
     try {
       const [historyRes, summaryRes] = await Promise.all([
         attendanceApi.getMyAttendance({ page: 1, limit: 100 }),
-        attendanceApi.getMySummary()
+        attendanceApi.getMySummary(),
       ]);
-      setHistory(historyRes.data);
-      setSummary(summaryRes.data);
+      setHistory(Array.isArray(historyRes.data) ? historyRes.data : []);
+      setSummary(Array.isArray(summaryRes.data) ? summaryRes.data : []);
     } catch (err) {
       console.error('History Fetch Error:', err);
     } finally {
@@ -49,328 +50,166 @@ export default function AttendanceHistoryScreen({ navigation, route }: Props) {
     fetchData();
   }, []);
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    fetchData();
-  };
+  const courseFilters = Array.from(new Set(history.map(h => h.courseName).filter(Boolean)));
+  const filteredHistory = history.filter(item =>
+    activeFilter === 'ALL' ? true : item.courseName === activeFilter
+  );
 
-  const filteredHistory = history.filter(item => {
-    if (activeFilter === 'ALL') return true;
-    return item.courseName?.toUpperCase().includes(activeFilter);
-  });
+  const totalSessions = summary.reduce((acc, c) => acc + (c.totalSessions || 0), 0);
+  const totalPresent = summary.reduce((acc, c) => acc + (c.attended || 0), 0);
+  const totalMissed = summary.reduce((acc, c) => acc + (c.missed || 0), 0);
+  const overallPct =
+    totalSessions > 0
+      ? Math.round((totalPresent / totalSessions) * 100)
+      : summary.length > 0
+      ? Math.round(summary.reduce((acc, c) => acc + (c.percentage ?? 100), 0) / summary.length)
+      : 100;
+
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
         <TouchableOpacity style={styles.headerBtn} onPress={() => navigation.goBack()}>
-          <ArrowLeft color="#5DE6FF" size={24} />
+          <ArrowLeft color={colors.primary} size={22} style={isRtl ? { transform: [{ rotate: '180deg' }] } : undefined} />
         </TouchableOpacity>
-        
-        <Text style={styles.headerTitle}>Attendance History</Text>
-        
-        <TouchableOpacity style={styles.headerBtn}>
-          <Filter color="#C8C5D0" size={24} />
-        </TouchableOpacity>
+        <Text style={{ color: colors.textDefault, fontSize: 18, fontFamily: fonts.bold }}>
+          {isRtl ? 'سجل الحضور والغياب' : 'Attendance History'}
+        </Text>
+        <View style={{ width: 38 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Stats Card */}
-        <View style={styles.statsCard}>
-          <View style={styles.statCol}>
-            <Text style={styles.statLabel}>OVERALL</Text>
-            <Text style={[styles.statValue, { color: '#5DE6FF' }]}>
-              {summary ? Math.round(summary.reduce((acc: number, curr: any) => acc + curr.percentage, 0) / (summary.length || 1)) : 0}%
-            </Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={styles.statCol}>
-            <Text style={styles.statLabel}>PRESENT</Text>
-            <Text style={[styles.statValue, { color: '#F1F5F9' }]}>
-              {summary ? summary.reduce((acc: number, curr: any) => acc + curr.attended, 0) : 0}
-            </Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={styles.statCol}>
-            <Text style={styles.statLabel}>MISSED</Text>
-            <Text style={[styles.statValue, { color: '#FFB4AB' }]}>
-              {summary ? summary.reduce((acc: number, curr: any) => acc + curr.missed, 0) : 0}
-            </Text>
-          </View>
+      {loading && !refreshing ? (
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <ActivityIndicator size="large" color={colors.primary} />
         </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchData(); }} tintColor={colors.primary} />}
+        >
+          {/* Stats Card */}
+          <View style={[styles.statsCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={styles.statCol}>
+              <Text style={[styles.statLabel, { color: colors.textMuted, fontFamily: fonts.bold }]}>
+                {isRtl ? 'النسبة' : 'OVERALL'}
+              </Text>
+              <Text style={[styles.statValue, { color: colors.primary, fontFamily: fonts.black }]}>{overallPct}%</Text>
+            </View>
+            <View style={[styles.statDivider, { backgroundColor: colors.border }]} />
+            <View style={styles.statCol}>
+              <Text style={[styles.statLabel, { color: colors.textMuted, fontFamily: fonts.bold }]}>
+                {isRtl ? 'حضرت' : 'PRESENT'}
+              </Text>
+              <Text style={[styles.statValue, { color: colors.success, fontFamily: fonts.black }]}>{totalPresent}</Text>
+            </View>
+            <View style={[styles.statDivider, { backgroundColor: colors.border }]} />
+            <View style={styles.statCol}>
+              <Text style={[styles.statLabel, { color: colors.textMuted, fontFamily: fonts.bold }]}>
+                {isRtl ? 'غبت' : 'MISSED'}
+              </Text>
+              <Text style={[styles.statValue, { color: colors.danger, fontFamily: fonts.black }]}>{totalMissed}</Text>
+            </View>
+          </View>
 
-        {/* Filters */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filtersScroll} contentContainerStyle={styles.filtersContent}>
-          <TouchableOpacity onPress={() => setActiveFilter('ALL')}>
-            <LinearGradient
-              colors={activeFilter === 'ALL' ? ['#5DE6FF', '#5DE6FF'] : ['#1E2336', '#1E2336']}
-              style={activeFilter === 'ALL' ? styles.filterChipActive : styles.filterChipInactive}
+          {/* Dynamic Course Filter Chips */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginBottom: 20 }}>
+            <TouchableOpacity
+              onPress={() => setActiveFilter('ALL')}
+              style={[
+                styles.filterChip,
+                { backgroundColor: activeFilter === 'ALL' ? colors.primary : colors.surface, borderColor: colors.border },
+              ]}
             >
-              <Text style={activeFilter === 'ALL' ? styles.filterTextActive : styles.filterTextInactive}>ALL COURSES</Text>
-            </LinearGradient>
-          </TouchableOpacity>
-          
-          <TouchableOpacity onPress={() => setActiveFilter('COMPUTER SCIENCE')}>
-            <LinearGradient
-              colors={activeFilter === 'COMPUTER SCIENCE' ? ['#5DE6FF', '#5DE6FF'] : ['#1E2336', '#1E2336']}
-              style={activeFilter === 'COMPUTER SCIENCE' ? styles.filterChipActive : styles.filterChipInactive}
-            >
-              <Text style={activeFilter === 'COMPUTER SCIENCE' ? styles.filterTextActive : styles.filterTextInactive}>COMPUTER SCIENCE</Text>
-            </LinearGradient>
-          </TouchableOpacity>
-          
-          <View style={[styles.filterChipInactive, { width: 32 }]} />
-        </ScrollView>
+              <Text style={{ color: activeFilter === 'ALL' ? colors.buttonText : colors.textMuted, fontFamily: fonts.bold, fontSize: 12 }}>
+                {isRtl ? 'كل المواد' : 'ALL COURSES'}
+              </Text>
+            </TouchableOpacity>
+            {courseFilters.map(courseName => (
+              <TouchableOpacity
+                key={courseName}
+                onPress={() => setActiveFilter(courseName)}
+                style={[
+                  styles.filterChip,
+                  { backgroundColor: activeFilter === courseName ? colors.primary : colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <Text style={{ color: activeFilter === courseName ? colors.buttonText : colors.textMuted, fontFamily: fonts.bold, fontSize: 12 }}>
+                  {courseName}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
 
-        {/* Dynamic History List */}
-        {Object.entries(
-          filteredHistory.reduce((groups: any, item: any) => {
-            const date = new Date(item.scannedAt);
-            const month = date.toLocaleString('default', { month: 'long', year: 'numeric' }).toUpperCase();
-            if (!groups[month]) groups[month] = [];
-            groups[month].push(item);
-            return groups;
-          }, {})
-        ).map(([month, items]: [string, any]) => (
-          <View key={month} style={styles.monthSection}>
-            <Text style={styles.monthHeader}>{month}</Text>
-            
-            {items.map((item: any, idx: number) => {
-              const statusColor = item.status === 'Present' ? '#5DE6FF' : item.status === 'Late' ? '#FDBA74' : '#FFB4AB';
-              const statusBg = item.status === 'Present' ? 'rgba(93, 230, 255, 0.15)' : item.status === 'Late' ? 'rgba(253, 186, 116, 0.15)' : 'rgba(255, 180, 171, 0.15)';
-              
-              return (
-                <View key={idx} style={styles.historyCard}>
-                  <View style={[styles.cardBorderLeft, { backgroundColor: statusColor }]} />
-                  <View style={styles.cardContent}>
-                    <View style={styles.cardHeaderRow}>
-                      <View style={[styles.statusBadge, { backgroundColor: statusBg }]}>
-                        <Text style={[styles.statusText, { color: statusColor }]}>{item.status.toUpperCase()}</Text>
+          {/* Grouped History */}
+          {Object.entries(
+            filteredHistory.reduce((groups: Record<string, any[]>, item: any) => {
+              const date = new Date(item.scannedAt);
+              const month = date.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US', { month: 'long', year: 'numeric' });
+              if (!groups[month]) groups[month] = [];
+              groups[month].push(item);
+              return groups;
+            }, {})
+          ).map(([month, items]) => (
+            <View key={month} style={{ marginBottom: 24 }}>
+              <Text style={{ color: colors.textMuted, fontSize: 12, fontFamily: fonts.bold, marginBottom: 10, textAlign: isRtl ? 'right' : 'left' }}>
+                {month}
+              </Text>
+              {items.map((item: any, idx: number) => {
+                const status = normalizeStatus(item.status);
+                const statusColor = status === 'Present' ? colors.success : status === 'Late' ? colors.warning : colors.danger;
+                const statusLabel = isRtl
+                  ? status === 'Present' ? 'حاضر' : status === 'Late' ? 'متأخر' : 'غائب'
+                  : status.toUpperCase();
+
+                return (
+                  <View key={item.id || idx} style={[styles.historyCard, { backgroundColor: colors.surface, borderColor: colors.border, flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                    <View style={[styles.cardBorderLeft, { backgroundColor: statusColor }]} />
+                    <View style={{ flex: 1, padding: 16 }}>
+                      <View style={{ flexDirection: isRtl ? 'row-reverse' : 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                        <View style={{ backgroundColor: `${statusColor}22`, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 }}>
+                          <Text style={{ color: statusColor, fontSize: 11, fontFamily: fonts.bold }}>{statusLabel}</Text>
+                        </View>
+                        <Text style={{ color: colors.textMuted, fontSize: 12, fontFamily: fonts.medium }}>
+                          {new Date(item.scannedAt).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })} • {new Date(item.scannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </Text>
                       </View>
-                      <Text style={styles.dateTimeText}>
-                        {new Date(item.scannedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })} • {new Date(item.scannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      <Text style={{ color: colors.textDefault, fontSize: 15, fontFamily: fonts.bold, textAlign: isRtl ? 'right' : 'left' }}>
+                        {item.courseName}
+                      </Text>
+                      <Text style={{ color: colors.textMuted, fontSize: 12, fontFamily: fonts.regular, marginTop: 2, textAlign: isRtl ? 'right' : 'left' }}>
+                        {item.professorName}
                       </Text>
                     </View>
-                    
-                    <View style={styles.courseRow}>
-                      <View style={styles.courseInfo}>
-                        <Text style={styles.courseName}>{item.courseName}</Text>
-                        <Text style={styles.locationText}>👤 {item.professorName}</Text>
-                      </View>
-                      <ChevronRight color="#C8C5D0" size={20} />
-                    </View>
                   </View>
-                </View>
-              );
-            })}
-          </View>
-        ))}
+                );
+              })}
+            </View>
+          ))}
 
-        {filteredHistory.length === 0 && (
-          <View style={{ alignItems: 'center', marginTop: 40 }}>
-            <Text style={{ color: COLORS.textMuted, fontFamily: FONTS.medium }}>No attendance records found.</Text>
-          </View>
-        )}
-      </ScrollView>
+          {filteredHistory.length === 0 && (
+            <View style={{ alignItems: 'center', marginTop: 40 }}>
+              <Text style={{ color: colors.textMuted, fontFamily: fonts.medium }}>
+                {isRtl ? 'مفيش سجلات حضور متسجلة لسة.' : 'No attendance records found.'}
+              </Text>
+            </View>
+          )}
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-    backgroundColor: '#131B2E',
-  },
-  headerBtn: {
-    padding: 8,
-  },
-  headerTitle: {
-    color: '#F1F5F9',
-    fontSize: 18,
-    fontFamily: FONTS.bold,
-  },
-  scrollContent: {
-    paddingHorizontal: 24,
-    paddingTop: 24,
-    paddingBottom: 120,
-  },
-  statsCard: {
-    flexDirection: 'row',
-    backgroundColor: '#171F33',
-    borderRadius: 24,
-    paddingVertical: 24,
-    paddingHorizontal: 16,
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 32,
-  },
-  statCol: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 8,
-  },
-  statLabel: {
-    color: '#928F9A',
-    fontSize: 10,
-    fontFamily: FONTS.bold,
-    letterSpacing: 1,
-  },
-  statValue: {
-    fontSize: 24,
-    fontFamily: FONTS.black,
-  },
-  statDivider: {
-    width: 1,
-    height: 40,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-  },
-  filtersScroll: {
-    marginBottom: 32,
-    marginHorizontal: -24,
-  },
-  filtersContent: {
-    paddingHorizontal: 24,
-    gap: 12,
-  },
-  filterChipActive: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  filterTextActive: {
-    color: '#0F172A',
-    fontSize: 12,
-    fontFamily: FONTS.bold,
-  },
-  filterChipInactive: {
-    backgroundColor: '#1E2336',
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  filterTextInactive: {
-    color: '#C8C5D0',
-    fontSize: 12,
-    fontFamily: FONTS.bold,
-    letterSpacing: 0.5,
-  },
-  monthSection: {
-    marginBottom: 32,
-  },
-  monthHeader: {
-    color: '#928F9A',
-    fontSize: 12,
-    fontFamily: FONTS.bold,
-    letterSpacing: 2,
-    marginBottom: 16,
-  },
-  historyCard: {
-    flexDirection: 'row',
-    backgroundColor: '#171F33',
-    borderRadius: 24,
-    marginBottom: 12,
-    overflow: 'hidden',
-  },
-  cardBorderLeft: {
-    width: 6,
-  },
-  cardContent: {
-    flex: 1,
-    padding: 20,
-  },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 12,
-  },
-  statusBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  statusText: {
-    fontSize: 10,
-    fontFamily: FONTS.bold,
-    letterSpacing: 0.5,
-  },
-  dateTimeText: {
-    color: '#C8C5D0',
-    fontSize: 12,
-    fontFamily: FONTS.medium,
-  },
-  courseRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  courseInfo: {
-    flex: 1,
-    gap: 4,
-  },
-  courseName: {
-    color: '#DAE2FD',
-    fontSize: 16,
-    fontFamily: FONTS.bold,
-  },
-  locationText: {
-    color: '#928F9A',
-    fontSize: 12,
-    fontFamily: FONTS.regular,
-  },
-  tabBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 80,
-    backgroundColor: 'rgba(11, 19, 38, 0.95)',
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 20,
-  },
-  tabItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  tabText: {
-    color: '#94A3B8',
-    fontFamily: FONTS.bold,
-    fontSize: 9,
-  },
-  tabItemActiveGradient: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  profileActiveBg: {
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: 64,
-    paddingVertical: 8,
-    backgroundColor: 'rgba(93, 230, 255, 0.1)',
-    borderRadius: 16,
-    gap: 4,
-  },
-  profileTextActive: {
-    color: '#5DE6FF',
-    fontFamily: FONTS.bold,
-    fontSize: 9,
-  },
+  container: { flex: 1 },
+  header: { alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1 },
+  headerBtn: { padding: 6 },
+  scrollContent: { padding: 20, paddingBottom: 100 },
+  statsCard: { flexDirection: 'row', borderRadius: 22, borderWidth: 1, paddingVertical: 20, paddingHorizontal: 12, alignItems: 'center', marginBottom: 20 },
+  statCol: { flex: 1, alignItems: 'center', gap: 4 },
+  statLabel: { fontSize: 10, letterSpacing: 0.8 },
+  statValue: { fontSize: 22 },
+  statDivider: { width: 1, height: 36 },
+  filterChip: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 16, borderWidth: 1 },
+  historyCard: { borderRadius: 20, borderWidth: 1, marginBottom: 10, overflow: 'hidden' },
+  cardBorderLeft: { width: 5 },
 });

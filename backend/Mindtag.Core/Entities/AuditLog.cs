@@ -2,10 +2,7 @@ using Mindtag.Core.Enums;
 
 namespace Mindtag.Core.Entities;
 
-/// <summary>
-/// Immutable audit trail entry for security-relevant actions. PRD §14.9.
-/// Retained for 90 days, then cleaned up by Hangfire job.
-/// </summary>
+/// <summary>Append-only application audit record. Retention is owner-configured.</summary>
 public sealed class AuditLog
 {
     /// <summary>Primary key.</summary>
@@ -23,7 +20,7 @@ public sealed class AuditLog
     /// <summary>Client IP address at the time of the action.</summary>
     public string? IpAddress { get; set; }
 
-    /// <summary>Client User-Agent header (truncated to 200 chars).</summary>
+    /// <summary>Raw client User-Agent header (truncated to 200 chars); not a verified device model.</summary>
     public string? UserAgent { get; set; }
 
     /// <summary>JSON metadata with action-specific details.</summary>
@@ -32,9 +29,24 @@ public sealed class AuditLog
     /// <summary>Whether the action completed successfully.</summary>
     public bool IsSuccess { get; set; }
 
-    /// <summary>Action timestamp (UTC).</summary>
+    /// <summary>Request correlation identifier, when available.</summary>
+    public string? CorrelationId { get; set; }
+
+    /// <summary>Normalized route template; query strings are never stored.</summary>
+    public string? Route { get; set; }
+
+    /// <summary>HTTP method associated with the event.</summary>
+    public string? HttpMethod { get; set; }
+
+    /// <summary>Server-observed response status, when available.</summary>
+    public int? StatusCode { get; set; }
+
+    /// <summary>Server-generated event timestamp in UTC.</summary>
     public DateTime CreatedAt { get; set; }
 
+    public string? ActorRole { get; set; }
+
+    public string? IpProvenance { get; set; }
     // ─── Navigation Properties ─────────────────────────────────────────────
 
     /// <summary>The acting user (null for unauthenticated actions).</summary>

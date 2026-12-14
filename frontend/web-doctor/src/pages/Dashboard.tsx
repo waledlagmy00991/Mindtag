@@ -1,14 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../api/client';
-import { PlayCircle, Clock, AlertCircle, Plus, Edit2 } from 'lucide-react';
-
-interface ScheduleSlot {
-  dayOfWeek: number;
-  startTime: string;
-  endTime: string;
-  room?: string;
-}
+import axios from 'axios';
+import useAuthStore from '../store/authStore';
+import {
+  PlayCircle, Clock, AlertCircle, Plus, Edit2, FolderOpen,
+  FileSpreadsheet, FileText, BookOpen, Calendar, CheckCircle2, Sparkles, Users, Lock
+} from 'lucide-react';
+import { useTranslation } from '../i18n/translations';
+import CourseFormModal, {
+  type CourseFormState,
+  type CourseScheduleSlot,
+  type DoctorOption,
+  type TeachingAssistantOption,
+} from '../components/CourseFormModal';
 
 interface Course {
   id: string;
@@ -16,127 +21,282 @@ interface Course {
   name: string;
   description?: string;
   creditHours: number;
-  schedules?: ScheduleSlot[];
+  isOwner?: boolean;
+  doctor?: { id: string; fullName: string; title?: string };
+  schedules?: CourseScheduleSlot[];
+  staffMembers?: Array<{ userId: string; fullName: string; email: string; role: string; title?: string }>;
+}
+
+const SESSION_WINDOW_HOURS = 4;
+
+function parseTimeToMinutes(timeStr: string): number {
+  const parts = String(timeStr || '00:00').split(':');
+  const h = parseInt(parts[0] || '0', 10) || 0;
+  const m = parseInt(parts[1] || '0', 10) || 0;
+  return h * 60 + m;
+}
+
+function formatMinutesAsHHMM(totalMinutes: number): string {
+  const normalized = ((totalMinutes % 1440) + 1440) % 1440;
+  const h = Math.floor(normalized / 60);
+  const m = normalized % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function getCourseSessionAvailability(
+  schedules: CourseScheduleSlot[] | undefined,
+  now: Date,
+  dayNames: readonly string[],
+  isRtl: boolean
+): { isOpen: boolean; statusText: string; closesAt?: string } {
+  if (!schedules || schedules.length === 0) {
+    return {
+      isOpen: false,
+      statusText: isRtl ? 'أضف مواعيد المادة أولاً لتفعيل QR' : 'Add course schedules first to enable QR',
+    };
+  }
+
+  // Mindtag backend DayOfWeek: Monday=0 .. Sunday=6 (JS getDay(): Sunday=0 .. Saturday=6)
+  const todayIdx = (now.getDay() + 6) % 7;
+  const yesterdayIdx = (todayIdx + 6) % 7;
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const windowMinutes = SESSION_WINDOW_HOURS * 60;
+
+  for (const slot of schedules) {
+    const startMins = parseTimeToMinutes(slot.startTime);
+    const endWindowMins = startMins + windowMinutes;
+
+    if (slot.dayOfWeek === todayIdx && nowMinutes >= startMins && nowMinutes < endWindowMins) {
+      const closesAt = formatMinutesAsHHMM(endWindowMins);
+      return {
+        isOpen: true,
+        closesAt,
+        statusText: isRtl ? `متاح الآن — يُغلق ${closesAt}` : `Open now — closes at ${closesAt}`,
+      };
+    }
+
+    if (slot.dayOfWeek === yesterdayIdx && endWindowMins > 1440) {
+      const overflowEnd = endWindowMins - 1440;
+      if (nowMinutes < overflowEnd) {
+        const closesAt = formatMinutesAsHHMM(overflowEnd);
+        return {
+          isOpen: true,
+          closesAt,
+          statusText: isRtl ? `متاح الآن — يُغلق ${closesAt}` : `Open now — closes at ${closesAt}`,
+        };
+      }
+    }
+  }
+
+  // Compute nearest upcoming slot
+  let nextSlot: CourseScheduleSlot | null = null;
+  let minAhead = Number.MAX_SAFE_INTEGER;
+  for (const slot of schedules) {
+    const startMins = parseTimeToMinutes(slot.startTime);
+    const daysAhead = (slot.dayOfWeek - todayIdx + 7) % 7;
+    let minsAhead = daysAhead * 1440 + (startMins - nowMinutes);
+    if (minsAhead <= 0) minsAhead += 7 * 1440;
+    if (minsAhead < minAhead) {
+      minAhead = minsAhead;
+      nextSlot = slot;
+    }
+  }
+
+  if (!nextSlot) {
+    return {
+      isOpen: false,
+      statusText: isRtl ? 'غير متاح خارج مواعيد المادة' : 'Unavailable outside scheduled hours',
+    };
+  }
+
+  const nextStartStr = String(nextSlot.startTime).substring(0, 5);
+  const isLaterToday = nextSlot.dayOfWeek === todayIdx && parseTimeToMinutes(nextSlot.startTime) > nowMinutes;
+  const nextDayName = dayNames[nextSlot.dayOfWeek] || '';
+
+  return {
+    isOpen: false,
+    statusText: isLaterToday
+      ? (isRtl ? `غير متاح الآن — يفتح اليوم ${nextStartStr}` : `Locked — opens today at ${nextStartStr}`)
+      : (isRtl ? `غير متاح اليوم — القادم: ${nextDayName} ${nextStartStr}` : `Locked — next: ${nextDayName} ${nextStartStr}`),
+  };
 }
 
 export default function Dashboard() {
+  const { user } = useAuthStore();
+  const [now, setNow] = useState(() => new Date());
   const [courses, setCourses] = useState<Course[]>([]);
+  const [doctors, setDoctors] = useState<DoctorOption[]>([]);
+  const [teachingAssistants, setTeachingAssistants] = useState<TeachingAssistantOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [startingSessionId, setStartingSessionId] = useState<string | null>(null);
-  
-  // Modal state
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
-  const [formData, setFormData] = useState({ 
-    code: '', name: '', creditHours: 3, description: '', schedules: [] as ScheduleSlot[] 
+  const [formData, setFormData] = useState<CourseFormState>({
+    code: '',
+    name: '',
+    creditHours: 3,
+    description: '',
+    doctorId: '',
+    teachingAssistantIds: [],
+    schedules: [],
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const navigate = useNavigate();
+  const { t, isRtl } = useTranslation();
 
-  useEffect(() => {
-    fetchCourses();
-  }, []);
+  const isAdmin = user?.role === 'Admin';
+  const isDoctor = user?.role === 'Doctor';
+  const isTeachingAssistant = user?.role === 'TeachingAssistant';
+  const canCreateCourse = isAdmin || isDoctor;
+  const canStartSession = isDoctor || isTeachingAssistant;
 
-  const fetchCourses = async () => {
+  const fetchCourses = useCallback(async () => {
     try {
       setLoading(true);
-      const { data } = await apiClient.get('/courses?limit=100');
+      const { data } = await apiClient.get('/courses/my-staff-courses');
       setCourses(data.data?.items || []);
-    } catch (err) {
+    } catch {
       setError('Failed to load your courses.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    fetchCourses();
+    if (isAdmin) {
+      apiClient.get('/admin/users?role=Doctor&limit=100')
+        .then(({ data }) => setDoctors(data.data?.items || []))
+        .catch(() => {});
+    }
+    if (isAdmin || isDoctor) {
+      apiClient.get('/courses/available-tas')
+        .then(({ data }) => setTeachingAssistants(data.data || []))
+        .catch(() => {});
+    }
+  }, [fetchCourses, isAdmin, isDoctor]);
 
   const startSession = async (courseId: string) => {
     setStartingSessionId(courseId);
-    
-    // Helper to call API
+
     const callStartSession = async (lat: number, lng: number) => {
       try {
         const { data: responseBody } = await apiClient.post('/sessions', {
           courseId,
           locationLat: lat,
-          locationLng: lng
+          locationLng: lng,
         });
         const payload = JSON.parse(responseBody.data);
         navigate(`/app/session/${payload.sessionId}`);
-      } catch (err: any) {
-        alert(err.response?.data?.error?.message || 'Failed to start session. Maybe one is already active?');
+      } catch (err: unknown) {
+        const apiError = axios.isAxiosError(err) ? err : null;
+        if (apiError?.response?.status === 403) {
+          alert(
+            apiError.response?.data?.error?.message ||
+              (isRtl
+                ? 'بدء سيشن QR متاح للدكتور أو المعيد المسؤول عن المادة فقط (غير متاح لحساب الأدمن).'
+                : 'Starting a QR session is restricted to the assigned Doctor or Teaching Assistant.')
+          );
+        } else {
+          alert(
+            apiError?.response?.data?.error?.message || (err instanceof Error ? err.message : undefined) ||
+              (isRtl ? 'تعذر بدء السيشن، حاول مرة أخرى.' : 'Failed to start session.')
+          );
+        }
       } finally {
         setStartingSessionId(null);
       }
     };
 
-    if ("geolocation" in navigator) {
+    if ('geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
-        (position) => {
-          console.log("Starting session with real location:", position.coords.latitude, position.coords.longitude);
-          callStartSession(position.coords.latitude, position.coords.longitude);
+        position => {
+          // Only anchor host GPS when the browser actually has an accurate fix (<= 250m).
+          // Desktop/laptop browsers often report coarse IP/ISP locations (1–5 km off); sending (0,0)
+          // tells the backend to auto-calibrate the hall coordinates from the first verified student scan.
+          const acc = position.coords.accuracy ?? 9999;
+          if (acc <= 250) {
+            callStartSession(position.coords.latitude, position.coords.longitude);
+          } else {
+            callStartSession(0, 0);
+          }
         },
-        (error) => {
-          console.warn("Location access denied or failed. Falling back to default center.", error);
-          alert("GPS Access Denied. Starting session with default location (Cairo Center). Attendance might fail for distant students.");
-          callStartSession(30.0444, 31.2357);
-        },
+        () => callStartSession(0, 0),
         { enableHighAccuracy: true, timeout: 5000 }
       );
     } else {
-      console.warn("Geolocation not supported. Falling back to default.");
-      callStartSession(30.0444, 31.2357);
+      callStartSession(0, 0);
     }
   };
 
   const handleOpenAdd = () => {
+    if (!canCreateCourse) return;
     setEditingCourse(null);
-    setFormData({ code: '', name: '', creditHours: 3, description: '', schedules: [] });
+    setFormData({
+      code: '',
+      name: '',
+      creditHours: 3,
+      description: '',
+      doctorId: isAdmin ? (doctors[0]?.id || '') : user?.id || '',
+      teachingAssistantIds: [],
+      schedules: [],
+    });
     setIsModalOpen(true);
   };
 
   const handleOpenEdit = (course: Course) => {
     setEditingCourse(course);
-    setFormData({ 
-      code: course.code, 
-      name: course.name, 
-      creditHours: course.creditHours || 3, 
+    setFormData({
+      code: course.code,
+      name: course.name,
+      creditHours: course.creditHours || 3,
       description: course.description || '',
-      schedules: course.schedules?.map(s => ({
-        dayOfWeek: s.dayOfWeek,
-        startTime: s.startTime.substring(0, 5), // '10:30:00' -> '10:30'
-        endTime: s.endTime.substring(0, 5),
-        room: s.room
-      })) || []
+      doctorId: course.doctor?.id || '',
+      teachingAssistantIds: (course.staffMembers || []).map(s => s.userId),
+      schedules:
+        course.schedules?.map(s => ({
+          dayOfWeek: s.dayOfWeek,
+          startTime: String(s.startTime).substring(0, 5),
+          endTime: String(s.endTime).substring(0, 5),
+          room: s.room,
+        })) || [],
     });
     setIsModalOpen(true);
   };
 
-  const addSchedule = () => setFormData(p => ({...p, schedules: [...p.schedules, { dayOfWeek: 0, startTime: '10:00', endTime: '12:00', room: '' }] }));
-  const removeSchedule = (idx: number) => setFormData(p => ({...p, schedules: p.schedules.filter((_, i) => i !== idx)}));
-  const updateSchedule = (idx: number, field: string, value: any) => setFormData(p => {
-    const s = [...p.schedules];
-    (s[idx] as any)[field] = value;
-    return {...p, schedules: s};
-  });
-
   const handleSaveCourse = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isAdmin && !formData.doctorId) {
+      alert(isRtl ? 'من فضلك اختار دكتور المادة.' : 'Please select an assigned doctor.');
+      return;
+    }
+
     try {
       setIsSubmitting(true);
-      
-      const payload = {
+      const payload: Record<string, unknown> = {
         name: formData.name,
         creditHours: formData.creditHours,
         description: formData.description,
+        teachingAssistantIds: formData.teachingAssistantIds || [],
         schedules: formData.schedules.map(s => ({
           dayOfWeek: s.dayOfWeek,
           startTime: s.startTime.length === 5 ? `${s.startTime}:00` : s.startTime,
           endTime: s.endTime.length === 5 ? `${s.endTime}:00` : s.endTime,
-          room: s.room || null
-        }))
+          room: s.room || null,
+        })),
       };
+
+      if (isAdmin && formData.doctorId) {
+        payload.doctorId = formData.doctorId;
+      }
 
       if (editingCourse) {
         await apiClient.patch(`/courses/${editingCourse.id}`, payload);
@@ -145,153 +305,251 @@ export default function Dashboard() {
       }
       setIsModalOpen(false);
       fetchCourses();
-    } catch (err: any) {
-      alert(err.response?.data?.error?.message || 'Failed to save course');
+    } catch (err: unknown) {
+      alert((axios.isAxiosError(err) ? err.response?.data?.error?.message : undefined) || 'Failed to save course');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  if (loading) return <div className="p-8 text-textLight flex items-center gap-2"><div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" /> Loading courses...</div>;
+  if (loading) {
+    return (
+      <div className="p-8 text-textLight flex items-center gap-3">
+        <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+        {t.common.loading}
+      </div>
+    );
+  }
   if (error) return <div className="p-8 text-danger">{error}</div>;
 
+  const totalCredits = courses.reduce((sum, c) => sum + (c.creditHours || 0), 0);
+  const totalSlots = courses.reduce((sum, c) => sum + (c.schedules?.length || 0), 0);
+
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8">
-      <div className="flex justify-between items-center">
+    <div className="p-6 lg:p-8 max-w-7xl mx-auto space-y-8">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-textMain">My Courses</h2>
-          <p className="text-textLight mt-1">Select a course to manage or start a new lecture session.</p>
+          <h2 className="text-2xl font-extrabold text-textMain">{t.dashboard.title}</h2>
+          <p className="text-textLight mt-1 text-sm">{t.dashboard.subtitle}</p>
         </div>
-        <button
-          onClick={handleOpenAdd}
-          className="flex items-center gap-2 bg-primary text-white px-4 py-2 rounded-lg hover:bg-primary/90 transition font-medium"
-        >
-          <Plus className="w-5 h-5" />
-          Add Course
-        </button>
+        {canCreateCourse && (
+          <button
+            onClick={handleOpenAdd}
+            className="flex items-center gap-2 bg-primary text-white px-5 py-2.5 rounded-xl hover:opacity-90 transition font-bold text-sm shadow-sm self-start"
+          >
+            <Plus className="w-4 h-4" />
+            {t.dashboard.addCourse}
+          </button>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {courses.map(course => (
-          <div key={course.id} className="bg-surface rounded-xl shadow-sm border border-gray-200 overflow-hidden hover:shadow-md transition-shadow relative">
-            <div className="p-6">
-              <div className="flex justify-between items-start">
-                <div>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 mb-2">
-                    {course.code}
-                  </span>
-                  <h3 className="text-lg font-bold text-textMain leading-tight">{course.name}</h3>
-                </div>
-                <button 
-                  onClick={() => handleOpenEdit(course)}
-                  className="p-1.5 text-gray-400 hover:text-primary transition-colors hover:bg-primary/10 rounded-lg"
-                  title="Edit Course"
-                >
-                  <Edit2 className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="mt-4 flex items-center gap-4 text-sm text-textLight">
-                <div className="flex items-center gap-1.5">
-                  <Clock className="w-4 h-4" />
-                  {course.creditHours} Credits
-                </div>
-              </div>
-            </div>
-            <div className="bg-white px-6 py-4 border-t border-gray-100 flex justify-between items-center gap-4">
-              <button
-                onClick={() => startSession(course.id)}
-                disabled={startingSessionId === course.id}
-                className="flex-1 inline-flex justify-center items-center gap-2 px-4 py-2 border border-transparent text-sm font-medium rounded-lg shadow-sm text-white bg-success hover:bg-emerald-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-success disabled:opacity-70 transition-colors"
-              >
-                {startingSessionId === course.id ? (
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <PlayCircle className="w-4 h-4" />
-                )}
-                Start Live Session
-              </button>
-            </div>
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-surface rounded-2xl border border-borderSubtle p-5 flex items-center gap-4 shadow-sm">
+          <div className="w-11 h-11 rounded-xl bg-primary/15 text-primary flex items-center justify-center">
+            <BookOpen className="w-5 h-5" />
           </div>
-        ))}
+          <div>
+            <p className="text-xs font-semibold text-textLight">{t.dashboard.totalCourses}</p>
+            <p className="text-2xl font-extrabold text-textMain">{courses.length}</p>
+          </div>
+        </div>
+        <div className="bg-surface rounded-2xl border border-borderSubtle p-5 flex items-center gap-4 shadow-sm">
+          <div className="w-11 h-11 rounded-xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center">
+            <Sparkles className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-textLight">{t.dashboard.creditsTotal}</p>
+            <p className="text-2xl font-extrabold text-textMain">{totalCredits}</p>
+          </div>
+        </div>
+        <div className="bg-surface rounded-2xl border border-borderSubtle p-5 flex items-center gap-4 shadow-sm">
+          <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
+            <Calendar className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-textLight">{t.dashboard.scheduledSlots}</p>
+            <p className="text-2xl font-extrabold text-textMain">{totalSlots}</p>
+          </div>
+        </div>
+        <div className="bg-surface rounded-2xl border border-borderSubtle p-5 flex items-center gap-4 shadow-sm">
+          <div className="w-11 h-11 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-textLight">{t.dashboard.activeStatus}</p>
+            <p className="text-lg font-extrabold text-emerald-500">{t.common.active}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Course Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {courses.map(course => {
+          const canEditThisCourse =
+            isAdmin || (isDoctor && (course.isOwner === true || course.doctor?.id === user?.id));
+
+          return (
+            <div
+              key={course.id}
+              className="bg-surface rounded-2xl shadow-sm border border-borderSubtle overflow-hidden hover:border-primary/50 transition-all flex flex-col"
+            >
+              <div className="p-6 flex-1 space-y-4">
+                <div className="flex justify-between items-start gap-2">
+                  <div>
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-primary/15 text-primary mb-2">
+                      {course.code}
+                    </span>
+                    <h3 className="text-lg font-bold text-textMain leading-snug">{course.name}</h3>
+                    {course.doctor && (
+                      <p className="text-xs text-textLight mt-0.5">
+                        {course.doctor.title ? `${course.doctor.title} ` : ''}
+                        {course.doctor.fullName}
+                      </p>
+                    )}
+                  </div>
+                  {canEditThisCourse && (
+                    <button
+                      onClick={() => handleOpenEdit(course)}
+                      className="p-2 text-textLight hover:text-primary transition-colors hover:bg-primary/10 rounded-xl"
+                      title={t.common.edit}
+                    >
+                      <Edit2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                {course.description && (
+                  <p className="text-xs text-textLight line-clamp-2">{course.description}</p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-textLight">
+                  <div className="flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-primary" />
+                    {course.creditHours} {t.dashboard.credits}
+                  </div>
+                  {course.schedules && course.schedules.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4 text-indigo-400" />
+                      {course.schedules.length} {t.dashboard.scheduledSlots}
+                    </div>
+                  )}
+                  {course.staffMembers && course.staffMembers.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-emerald-500" />
+                      {course.staffMembers.length} {isRtl ? 'معيد' : 'TA'}
+                    </div>
+                  )}
+                </div>
+
+                {/* Quick Management Actions */}
+                <div className="grid grid-cols-3 gap-2 pt-2">
+                  <button
+                    onClick={() => navigate(`/app/courses/${course.id}/manage?tab=folders`)}
+                    className="flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl bg-surfaceMuted border border-borderSubtle hover:border-primary text-textMain text-xs font-semibold transition"
+                  >
+                    <FolderOpen className="w-4 h-4 text-primary" />
+                    <span className="truncate w-full text-center">{t.dashboard.foldersBtn}</span>
+                  </button>
+                  <button
+                    onClick={() => navigate(`/app/courses/${course.id}/manage?tab=students`)}
+                    className="flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl bg-surfaceMuted border border-borderSubtle hover:border-emerald-500 text-textMain text-xs font-semibold transition"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
+                    <span className="truncate w-full text-center">{t.dashboard.importExcelBtn}</span>
+                  </button>
+                  <button
+                    onClick={() => navigate(`/app/archive/${course.id}`)}
+                    className="flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl bg-surfaceMuted border border-borderSubtle hover:border-indigo-400 text-textMain text-xs font-semibold transition"
+                  >
+                    <FileText className="w-4 h-4 text-indigo-400" />
+                    <span className="truncate w-full text-center">{t.dashboard.archiveBtn}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-surfaceMuted/60 px-6 py-4 border-t border-borderSubtle">
+                {canStartSession ? (() => {
+                  const availability = getCourseSessionAvailability(course.schedules, now, t.dashboard.days, isRtl);
+                  return availability.isOpen ? (
+                    <div className="space-y-1.5">
+                      <button
+                        onClick={() => startSession(course.id)}
+                        disabled={startingSessionId === course.id}
+                        className="w-full inline-flex justify-center items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-70 transition shadow-sm"
+                      >
+                        {startingSessionId === course.id ? (
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <PlayCircle className="w-4 h-4" />
+                        )}
+                        {isTeachingAssistant
+                          ? (isRtl ? 'ابدأ سيشن سكشن / لاب (QR)' : 'Start Section / Lab (QR)')
+                          : (isRtl ? 'ابدأ سيشن محاضرة (QR)' : 'Start Lecture (QR)')}
+                      </button>
+                      <p className="text-[11px] text-center font-semibold text-emerald-500">
+                        {availability.statusText}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full inline-flex justify-center items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-textLight bg-surface border border-borderSubtle opacity-75 cursor-not-allowed"
+                      >
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{availability.statusText}</span>
+                      </button>
+                      {(!course.schedules || course.schedules.length === 0) && (
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/app/courses/${course.id}/manage?tab=schedules`)}
+                          className="w-full text-[11px] font-semibold text-primary hover:underline text-center"
+                        >
+                          {isRtl ? 'افتح جدول المواعيد لإضافة ميعاد' : 'Open Schedules to add a class slot'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })() : (
+                  <button
+                    onClick={() => navigate(`/app/courses/${course.id}/manage?tab=folders`)}
+                    className="w-full inline-flex justify-center items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-textMain bg-surface border border-borderSubtle hover:border-primary hover:text-primary transition shadow-sm"
+                  >
+                    <FolderOpen className="w-4 h-4" />
+                    {isRtl ? 'إدارة المادة والملفات والطلبة' : 'Manage Course & Roster'}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+
         {courses.length === 0 && (
-          <div className="col-span-full py-12 text-center rounded-xl border-2 border-dashed border-gray-300">
-            <AlertCircle className="mx-auto h-12 w-12 text-gray-400" />
-            <h3 className="mt-2 text-sm font-bold text-gray-900">No courses</h3>
-            <p className="mt-1 text-sm text-gray-500">You are not assigned to any active courses.</p>
+          <div className="col-span-full py-12 text-center rounded-2xl border-2 border-dashed border-borderSubtle bg-surface">
+            <AlertCircle className="mx-auto h-12 w-12 text-textLight" />
+            <h3 className="mt-2 text-sm font-bold text-textMain">{t.dashboard.noCourses}</h3>
+            <p className="mt-1 text-sm text-textLight">{t.dashboard.noCoursesSub}</p>
           </div>
         )}
       </div>
 
       {/* Add / Edit Course Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-lg w-full max-w-md max-h-[90vh] overflow-y-auto">
-            <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50 rounded-t-xl">
-              <h2 className="text-xl font-bold text-gray-800">
-                {editingCourse ? 'Edit Course' : 'Add New Course'}
-              </h2>
-              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600">
-                ✕
-              </button>
-            </div>
-            <form onSubmit={handleSaveCourse} className="p-6 space-y-4">
-              {!editingCourse && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Course Code</label>
-                  <input required type="text" placeholder="e.g. CS101" value={formData.code} onChange={e => setFormData({...formData, code: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none uppercase" />
-                </div>
-              )}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Course Name</label>
-                <input required type="text" placeholder="e.g. Introduction to CS" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Credit Hours</label>
-                <input required type="number" min="1" max="10" value={formData.creditHours} onChange={e => setFormData({...formData, creditHours: parseInt(e.target.value)})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Description (Optional)</label>
-                <textarea rows={3} value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-primary outline-none resize-none" />
-              </div>
-              
-              <div className="border-t border-gray-100 mt-4 pt-4">
-                <div className="flex justify-between items-center mb-3">
-                  <label className="block text-sm font-medium text-gray-700">Lecture Schedules</label>
-                  <button type="button" onClick={addSchedule} className="text-sm font-medium text-primary flex items-center gap-1 hover:underline">
-                    <Plus className="w-4 h-4"/> Add Slot
-                  </button>
-                </div>
-                {formData.schedules.map((slot, idx) => (
-                  <div key={idx} className="flex gap-2 mb-3 items-center bg-gray-50 p-2.5 rounded-lg border border-gray-200">
-                    <select value={slot.dayOfWeek} onChange={e => updateSchedule(idx, 'dayOfWeek', parseInt(e.target.value))} className="border border-gray-300 p-1.5 rounded-md text-sm flex-1 outline-none focus:ring-1 focus:ring-primary">
-                      <option value={0}>Sunday</option>
-                      <option value={1}>Monday</option>
-                      <option value={2}>Tuesday</option>
-                      <option value={3}>Wednesday</option>
-                      <option value={4}>Thursday</option>
-                      <option value={5}>Friday</option>
-                      <option value={6}>Saturday</option>
-                    </select>
-                    <input type="time" value={slot.startTime} onChange={e => updateSchedule(idx, 'startTime', e.target.value)} required className="border border-gray-300 p-1.5 rounded-md text-sm w-24 outline-none focus:ring-1 focus:ring-primary" />
-                    <span className="text-gray-400 font-medium">-</span>
-                    <input type="time" value={slot.endTime} onChange={e => updateSchedule(idx, 'endTime', e.target.value)} required className="border border-gray-300 p-1.5 rounded-md text-sm w-24 outline-none focus:ring-1 focus:ring-primary" />
-                    <input type="text" placeholder="Room/Hall" value={slot.room || ''} onChange={e => updateSchedule(idx, 'room', e.target.value)} className="border border-gray-300 p-1.5 rounded-md text-sm w-24 outline-none focus:ring-1 focus:ring-primary" />
-                    <button type="button" onClick={() => removeSchedule(idx)} className="text-danger hover:bg-red-50 p-1.5 rounded-md transition-colors" title="Remove slot">✕</button>
-                  </div>
-                ))}
-                {formData.schedules.length === 0 && <div className="text-sm text-gray-500 italic">No schedules added. Students won't see lecture times.</div>}
-              </div>
-
-              <div className="pt-4 flex gap-3 justify-end border-t border-gray-100 mt-6">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition font-medium">Cancel</button>
-                <button type="submit" disabled={isSubmitting} className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition font-medium disabled:opacity-70">
-                  {isSubmitting ? 'Saving...' : 'Save Course'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <CourseFormModal
+        isOpen={isModalOpen}
+        isEditing={!!editingCourse}
+        formData={formData}
+        setFormData={setFormData}
+        onClose={() => setIsModalOpen(false)}
+        onSubmit={handleSaveCourse}
+        isSubmitting={isSubmitting}
+        doctors={isAdmin ? doctors : undefined}
+        teachingAssistants={teachingAssistants}
+        ownerReadOnlyName={!isAdmin ? user?.fullName : undefined}
+        canManageTeachingAssistants={canCreateCourse}
+      />
     </div>
   );
 }

@@ -3,6 +3,12 @@ import { apiClient } from './client';
 export const courseApi = {
   getCourses: (params?: { search?: string; department?: string; page?: number; limit?: number }) => 
     apiClient.get('/courses', { params }),
+
+  getPublicCourses: (params?: { search?: string; page?: number; limit?: number }) =>
+    apiClient.get('/courses/public', { params }),
+
+  getPublicAcademicTree: () =>
+    apiClient.get('/academic/public-tree'),
   
   getCourseById: (id: string) => 
     apiClient.get(`/courses/${id}`),
@@ -14,5 +20,5 @@ export const courseApi = {
     apiClient.delete(`/courses/${courseId}/enroll`),
 
   getMyEnrollments: () =>
-    apiClient.get('/courses/enrolled'), // Custom endpoint if available, or filter /courses
+    apiClient.get('/student/courses'),
 };

@@ -6,7 +6,7 @@ using Mindtag.Core.Interfaces;
 
 namespace Mindtag.API.Controllers;
 
-[Authorize]
+[Authorize(Roles = "Student")]
 [ApiController]
 [Route("schedule")]
 public sealed class ScheduleController : ControllerBase

@@ -1,22 +1,16 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Inbox, Calendar, Bell, BookOpen } from 'lucide-react-native';
-import { COLORS, FONTS } from '../theme/theme';
+import { usePreferences } from '../context/PreferencesContext';
 
 type EmptyStateVariant = 'schedule' | 'notifications' | 'attendance' | 'courses' | 'generic';
 
 interface EmptyStateProps {
-  /** Pre-defined visual variant */
   variant?: EmptyStateVariant;
-  /** Custom title (overrides variant default) */
   title?: string;
-  /** Custom subtitle */
   subtitle?: string;
-  /** Custom icon (overrides variant icon) */
   icon?: React.ReactNode;
-  /** CTA button text (if provided, button is shown) */
   ctaText?: string;
-  /** CTA button handler */
   onCtaPress?: () => void;
 }
 
@@ -24,12 +18,12 @@ const VARIANT_CONFIG: Record<EmptyStateVariant, { Icon: any; title: string; subt
   schedule: {
     Icon: Calendar,
     title: 'No Lectures Today',
-    subtitle: 'Your schedule is clear. Enjoy your free time!',
+    subtitle: 'Your schedule is clear. Enjoy your free time.',
   },
   notifications: {
     Icon: Bell,
     title: 'All Clear',
-    subtitle: "You're all caught up. No new notifications.",
+    subtitle: 'No new notifications.',
   },
   attendance: {
     Icon: Inbox,
@@ -56,19 +50,28 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   ctaText,
   onCtaPress,
 }) => {
+  const { colors, fonts } = usePreferences();
   const config = VARIANT_CONFIG[variant] || VARIANT_CONFIG.generic;
   const { Icon } = config;
 
   return (
     <View style={styles.container}>
-      <View style={styles.iconWrap}>
-        {icon || <Icon size={40} color={COLORS.textMuted} strokeWidth={1.5} />}
+      <View style={[styles.iconWrap, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+        {icon || <Icon size={28} color={colors.textMuted} strokeWidth={1.6} />}
       </View>
-      <Text style={styles.title}>{title || config.title}</Text>
-      <Text style={styles.subtitle}>{subtitle || config.subtitle}</Text>
+      <Text style={[styles.title, { color: colors.textDefault, fontFamily: fonts.bold }]}>
+        {title || config.title}
+      </Text>
+      <Text style={[styles.subtitle, { color: colors.textMuted, fontFamily: fonts.regular }]}>
+        {subtitle || config.subtitle}
+      </Text>
       {ctaText && onCtaPress && (
-        <TouchableOpacity activeOpacity={0.8} style={styles.ctaButton} onPress={onCtaPress}>
-          <Text style={styles.ctaText}>{ctaText}</Text>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          style={[styles.ctaButton, { backgroundColor: colors.primary }]}
+          onPress={onCtaPress}
+        >
+          <Text style={[styles.ctaText, { color: colors.buttonText, fontFamily: fonts.bold }]}>{ctaText}</Text>
         </TouchableOpacity>
       )}
     </View>
@@ -80,41 +83,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 48,
-    paddingHorizontal: 32,
-    gap: 12,
+    paddingHorizontal: 28,
   },
   iconWrap: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: COLORS.inputBg,
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 16,
   },
   title: {
-    color: COLORS.textDefault,
-    fontFamily: FONTS.bold,
-    fontSize: 18,
+    fontSize: 16,
     textAlign: 'center',
+    marginBottom: 6,
   },
   subtitle: {
-    color: COLORS.textMuted,
-    fontFamily: FONTS.regular,
-    fontSize: 14,
+    fontSize: 13,
     textAlign: 'center',
     lineHeight: 20,
+    maxWidth: 280,
   },
   ctaButton: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 12,
-    marginTop: 12,
+    marginTop: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    borderRadius: 10,
   },
   ctaText: {
-    color: COLORS.buttonText,
-    fontFamily: FONTS.bold,
-    fontSize: 14,
+    fontSize: 13,
   },
 });

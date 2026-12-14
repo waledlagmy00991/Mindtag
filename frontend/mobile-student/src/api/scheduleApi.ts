@@ -16,7 +16,7 @@ export const scheduleApi = {
     return response.data;
   },
 
-  createSlot: async (data: any) => {
+  createSlot: async (data: { courseScheduleId: string } | any) => {
     const response = await apiClient.post('/schedule/slots', data);
     return response.data;
   },

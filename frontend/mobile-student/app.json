@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "mobile-student",
+    "name": "Mindtag",
     "slug": "mobile-student",
-    "version": "1.0.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -22,13 +22,25 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.waleed001700.mobilestudent"
+      "package": "com.waleed001700.mobilestudent",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-font",
+      "expo-camera",
+      "expo-location",
+      "expo-audio",
+      "expo-image-picker",
+      "expo-secure-store",
       [
         "expo-build-properties",
         {
