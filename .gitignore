@@ -48,6 +48,7 @@ appsettings.Production.json
 appsettings.Staging.json
 *.env
 .env.*
+!.env.example
 firebase-credentials.json
 
 # OS files

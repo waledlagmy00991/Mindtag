@@ -19,7 +19,7 @@
 
 ## 🛠️ Technology Stack
 ### Backend
-*   **.NET 8 (ASP.NET Core Web API):** Core backend framework.
+*   **.NET 10 (ASP.NET Core Web API):** Core backend framework.
 *   **Entity Framework Core:** Code-first ORM.
 *   **SQL Server:** Primary relational database.
 *   **Redis:** In-memory caching for ultra-fast QR payload validation and rate limiting.
@@ -35,7 +35,7 @@ The project follows a **Clean Architecture** pattern, ensuring scalability and m
 
 ```text
 Mindtag/
-├── 📁 backend/                        # .NET 8 ASP.NET Core Backend
+├── 📁 backend/                        # .NET 10 ASP.NET Core Backend
 │   ├── 📁 Mindtag.API/                # Presentation: API Controllers, Middleware, SignalR Hubs
 │   ├── 📁 Mindtag.Core/               # Domain: Entities, Enums, Interfaces, DTOs
 │   └── 📁 Mindtag.Infrastructure/     # Persistence: EF Core DbContext, Repositories, Services, Jobs
@@ -48,22 +48,42 @@ Mindtag/
 └── 📄 README.md                       # Project documentation
 ```
 
-## 🚀 Getting Started
+## 🚀 Quick Start
 
-### Prerequisites
-*   .NET 8 SDK
-*   SQL Server
-*   Redis (Local or Docker)
-*   Node.js (for frontend applications)
+**Full step-by-step guide: [SETUP.md](SETUP.md)** — prerequisites, Docker
+SQL Server + Redis, EF Core migrations, seed accounts, web dashboard, and the
+Android student app.
 
-### Running the Backend
-1. Clone the repository.
-2. Navigate to the backend folder: `cd backend/Mindtag.API`
-3. Update the `appsettings.json` with your SQL Server and Redis connection strings.
-4. Run the application (EF Core migrations will apply automatically on the first run):
-   ```bash
-   dotnet run
-   ```
+Prerequisites: .NET SDK 10.0.404 (pinned in `global.json`), Docker, Node.js 22 LTS
+(plus JDK 17 + Android SDK for the mobile build).
+
+```bash
+git clone https://github.com/waledlagmy00991/Mindtag.git
+cd Mindtag
+
+# 1) Infrastructure (SQL Server + Redis)
+docker compose up -d
+
+# 2) Backend config: copy the example and fill in secrets/connection string
+cp backend/Mindtag.API/appsettings.Example.json backend/Mindtag.API/appsettings.json
+
+# 3) Database schema (the API refuses to start with pending migrations)
+dotnet tool install --global dotnet-ef
+dotnet ef database update --project backend/Mindtag.Infrastructure --startup-project backend/Mindtag.API
+
+# 4) Run the API (Development: http://0.0.0.0:5000, seeds demo accounts on first run)
+cd backend/Mindtag.API && dotnet run
+
+# 5) Web dashboard (new terminal) -> http://localhost:5173
+cd frontend/web-doctor && npm install && npm run dev
+
+# 6) Mobile student app (new terminal; set EXPO_PUBLIC_API_URL in .env.local first)
+cd frontend/mobile-student && npm install && npm run android
+```
+
+Seed logins (Development only): `admin@mindtag.edu` / `Admin123!`,
+`doctor@university.edu` / `Password123!`, `student@university.edu` / `Password123!`.
+See [SETUP.md](SETUP.md) for details and troubleshooting.
 
 ## 📜 License
 This project is licensed under the MIT License - see the LICENSE file for details.
